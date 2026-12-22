@@ -59,6 +59,12 @@ impl ParsedHotkey {
                 "Hotkey '{spec}' must include at least one modifier (Ctrl/Alt/Shift/Win)"
             ));
         }
+        // Shift alone would capture ordinary typing (capital letters, Shift+Tab) system-wide.
+        if (mods & (MOD_CONTROL | MOD_ALT | MOD_WIN)) == 0 && !is_function_key {
+            return Err(format!(
+                "Hotkey '{spec}' must include Ctrl, Alt, or Win (Shift alone is only allowed with F1-F24)"
+            ));
+        }
 
         let mut canonical_parts = Vec::new();
         if (mods & MOD_CONTROL) != 0 {
@@ -211,6 +217,16 @@ pub fn current_modifiers_pressed() -> (bool, bool, bool, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shift_only_hotkeys_are_rejected_except_for_function_keys() {
+        assert!(ParsedHotkey::parse("Shift+A").is_err());
+        assert!(ParsedHotkey::parse("Shift+Tab").is_err());
+        assert!(ParsedHotkey::parse("Shift+F5").is_ok());
+        assert!(ParsedHotkey::parse("F9").is_ok());
+        assert!(ParsedHotkey::parse("Ctrl+Shift+A").is_ok());
+        assert!(ParsedHotkey::parse("Win+Shift+A").is_ok());
+    }
 
     #[test]
     fn parses_standard_hotkeys() {

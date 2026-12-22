@@ -61,11 +61,14 @@ impl InputGuardHandle {
         show_curtain: bool,
     ) -> Result<Self, String> {
         let held_modifiers = initial_modifiers(is_down);
+        // Keys still down from the triggering hotkey must not count as a fresh press when
+        // they auto-repeat, or holding the sleep hotkey would wake the displays again.
+        let held_keys = initial_held_keys(is_down);
         let shared = Arc::new(Mutex::new(GuardShared {
             daemon_hwnd: daemon_hwnd_raw,
             hotkeys,
             esc_presses: Vec::with_capacity(4),
-            held_keys: HashSet::new(),
+            held_keys,
             held_modifiers,
         }));
 
@@ -129,6 +132,8 @@ impl InputGuardHandle {
         if let Some(j) = self.join.take() {
             let _ = j.join();
         }
+        // The thread is gone: never post to an id Windows may hand to another thread.
+        self.thread_id = 0;
     }
 }
 
@@ -305,6 +310,13 @@ fn initial_modifiers(is_pressed: impl Fn(u16) -> bool) -> HashSet<u16> {
     .collect()
 }
 
+/// Non-modifier keys that are physically down when the guard starts.
+fn initial_held_keys(is_pressed: impl Fn(u16) -> bool) -> HashSet<u16> {
+    (0x08u16..=0xFE)
+        .filter(|vk| !is_modifier_vk(*vk) && is_pressed(*vk))
+        .collect()
+}
+
 fn modifier_flags_from_held(held_modifiers: &HashSet<u16>) -> (bool, bool, bool, bool) {
     let ctrl = held_modifiers.contains(&VK_CONTROL)
         || held_modifiers.contains(&VK_LCONTROL)
@@ -403,6 +415,17 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_held_at_start_are_seeded_so_auto_repeat_is_not_a_new_press() {
+        let down = [b'M' as u16, VK_LCONTROL, VK_LMENU];
+        let held = initial_held_keys(|vk| down.contains(&vk));
+        assert!(held.contains(&(b'M' as u16)));
+        // Modifiers are tracked separately and must not be duplicated here.
+        assert!(!held.contains(&VK_LCONTROL));
+        assert!(!held.contains(&VK_LMENU));
+        assert!(initial_held_keys(|_| false).is_empty());
+    }
 
     #[test]
     fn startup_modifiers_clear_after_physical_key_release() {

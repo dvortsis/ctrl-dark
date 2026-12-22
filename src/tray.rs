@@ -43,6 +43,7 @@ pub const MENU_EXIT: usize = 1009;
 pub const MENU_TOGGLE_START_MINIMIZED: usize = 1010;
 pub const MENU_TOGGLE_LOCK_ON_SLEEP: usize = 1011;
 pub const MENU_TOGGLE_WAKE_ON_UNLOCK: usize = 1012;
+pub const MENU_WAKE_ALL: usize = 1013;
 pub const MENU_MONITOR_BASE: usize = 2000;
 pub const MENU_RULE_BASE: usize = 3000;
 
@@ -196,6 +197,7 @@ pub fn show_context_menu_for_hwnd(data: &TrayMenuData) {
             &format_menu_item(label, hk),
         );
     }
+    append_item(hmenu, MF_STRING, MENU_WAKE_ALL, "Wake All Displays");
     append_item(
         hmenu,
         MF_STRING,

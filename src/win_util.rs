@@ -59,6 +59,16 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
     result
 }
 
+/// Copies a file that failed to load to `<name>.<tag>` beside it so a later save cannot
+/// destroy the user's original. Returns the copy's path on success.
+pub fn quarantine_file(path: &std::path::Path, tag: &str) -> Option<std::path::PathBuf> {
+    let mut name = path.file_name()?.to_os_string();
+    name.push(".");
+    name.push(tag);
+    let dest = path.with_file_name(name);
+    std::fs::copy(path, &dest).ok().map(|_| dest)
+}
+
 /// Encodes a Rust string slice as a null-terminated UTF-16 buffer for Win32 W-APIs.
 pub fn to_wide_null(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()

@@ -62,7 +62,10 @@ impl LaunchUrlMinter {
         guard.retain(|(_, created)| {
             now.saturating_duration_since(*created) <= Duration::from_secs(60)
         });
-        if let Some(pos) = guard.iter().position(|(t, _)| t == candidate) {
+        if let Some(pos) = guard
+            .iter()
+            .position(|(t, _)| constant_time_eq(t.as_bytes(), candidate.as_bytes()))
+        {
             guard.remove(pos);
             true
         } else {
@@ -426,7 +429,8 @@ fn handle_connection(
     let launch_token =
         extract_query_param(query, "launch").or_else(|| extract_query_param(query, "token"));
     let header_token = headers.get("x-mt-token").map(String::as_str);
-    let has_valid_api_token = header_token == Some(session_token);
+    let has_valid_api_token =
+        header_token.is_some_and(|t| constant_time_eq(t.as_bytes(), session_token.as_bytes()));
 
     match (method.as_str(), path) {
         ("GET", "/" | "/index.html") => {
@@ -1246,9 +1250,25 @@ fn write_response(
     let _ = stream.flush();
 }
 
+/// Compares secrets without stopping at the first differing byte.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn constant_time_eq_matches_only_identical_secrets() {
+        assert!(constant_time_eq(b"abc123", b"abc123"));
+        assert!(!constant_time_eq(b"abc123", b"abc124"));
+        assert!(!constant_time_eq(b"abc123", b"abc12"));
+        assert!(constant_time_eq(b"", b""));
+    }
 
     #[test]
     fn running_a_stale_profile_cannot_select_a_different_layout() {

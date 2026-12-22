@@ -356,6 +356,11 @@ test('start minimized setting persists and launcher shortcuts toggle cleanly', a
 
 test('lock workstation and wake on unlock options toggle independently', async ({ page }) => {
   const mock = await setup(page);
+  await expect(page.locator('#wake-mode-lock-hint')).toBeHidden();
+  await page.locator('#opt-lock-on-sleep').check();
+  await expect(page.locator('#wake-mode-lock-hint')).toBeVisible();
+  await page.locator('#opt-lock-on-sleep').uncheck();
+  await expect(page.locator('#wake-mode-lock-hint')).toBeHidden();
   const lockBox = page.locator('#opt-lock-on-sleep');
   const wakeBox = page.locator('#opt-wake-on-unlock');
   await expect(lockBox).not.toBeChecked();
@@ -578,6 +583,69 @@ test('timed layout preview supports Keep/Revert and theme toggle persists via se
   await expect(page.locator('#config-preview-bar')).not.toBeVisible();
   await expect.poll(() => mock.actions.length).toBe(4);
   expect(mock.actions[3]).toEqual({ action: 'wake_all' });
+});
+
+test('a layout test still gets its timed revert after an earlier dialog error', async ({ page }) => {
+  const mock = await setup(page);
+  let failNext = true;
+  await page.route('http://127.0.0.1:33333/api/action', async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action === 'apply_preview' && failNext) {
+      failNext = false;
+      return route.fulfill({ status: 409, json: { error: 'Recovery in progress.' } });
+    }
+    mock.actions.push(body);
+    return route.fulfill({ json: { message: 'Action queued', state: mock.state } });
+  });
+
+  await page.locator('#btn-new-config').click();
+  await page.locator('#cfg-label').fill('Preview Profile');
+  await page.locator('#monitor-matrix .matrix-row').nth(1).locator('[value="include"]').check();
+
+  await page.locator('#btn-test-config').click();
+  await expect(page.locator('#config-alert')).toBeVisible();
+  await expect(page.locator('#config-preview-bar')).not.toBeVisible();
+
+  await page.locator('#btn-test-config').click();
+  await expect(page.locator('#config-preview-bar')).toBeVisible();
+  await expect(page.locator('#config-alert')).not.toBeVisible();
+  await expect(page.locator('#config-status')).toContainText('reverts in 15 seconds');
+  await page.locator('#btn-revert-preview').click();
+  await expect.poll(() => mock.actions.at(-1)).toEqual({ action: 'wake_all' });
+});
+
+test('recorder ignores Shift-only shortcuts and records the typed letter on other layouts', async ({ page }) => {
+  await setup(page);
+  const record = page.locator('[data-record-target="hk-toggle-all"]');
+  const press = (init) => page.evaluate((eventInit) => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...eventInit }));
+  }, init);
+
+  await record.click();
+  await press({ code: 'KeyA', key: 'A', shiftKey: true });
+  await expect(page.locator('#hk-toggle-all')).toHaveValue(/Press shortcut keys/);
+  // AZERTY: the key labelled "A" sits at the QWERTY "Q" position.
+  await press({ code: 'KeyQ', key: 'a', ctrlKey: true, altKey: true });
+  await expect(page.locator('#hk-toggle-all')).toHaveValue('Ctrl+Alt+A');
+
+  await record.click();
+  await press({ code: 'KeyE', key: '€', ctrlKey: true, altKey: true });
+  await expect(page.locator('#hk-toggle-all')).toHaveValue('Ctrl+Alt+E');
+});
+
+test('capture snapshot stays available after a failed recovery and unmatched keep lists are explained', async ({ page }) => {
+  const mock = await setup(page);
+  mock.state.status.state = 'recovery_failed';
+  await page.locator('#btn-refresh').click();
+  await expect(page.locator('#btn-snapshot')).toBeEnabled();
+  mock.state.status.state = 'selective_off';
+  await page.locator('#btn-refresh').click();
+  await expect(page.locator('#btn-snapshot')).toBeDisabled();
+
+  await page.locator('#btn-new-config').click();
+  await page.locator('.advanced-details summary').click();
+  await page.locator('#cfg-extra-include').fill('NoSuchMonitor');
+  await expect(page.locator('#outcome-preview')).toContainText('this profile is refused');
 });
 
 for (const theme of ['light', 'dark']) {

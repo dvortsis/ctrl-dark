@@ -841,6 +841,10 @@ kbd {
   margin-bottom: 0.1rem;
 }
 
+.hint[hidden] {
+  display: none;
+}
+
 .hint-inline {
   font-size: 0.8rem;
   color: var(--on-muted);
