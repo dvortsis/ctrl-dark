@@ -1,0 +1,59 @@
+audit_id,title,owner,applicability,maturity,disposition,evidence_ids,finding_ids,limitations
+01,Product requirements and functionality,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-024;F-030,Static review; Windows runtime not exercised
+02,Feature necessity and scope optimization,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-029;F-030,Static review; Windows runtime not exercised
+03,Competitive analysis and industry best practices,A,Applicable (brief),n/a,"Reviewed, no material findings",E-005,,From specialist knowledge of comparable tools; no browsing
+04,"Overall architecture, topology and design simplicity",B,Applicable,Implemented,"Reviewed, findings recorded",E-006,F-009,Static review; Windows runtime not exercised
+05,Technology stack and open-source reuse,B,Applicable,Implemented,"Reviewed, no material findings",E-006,F-035,Licence and advisory checks under 29 and 39; only optional F-035
+06,Data architecture and integrity,B,Applicable,Implemented,"Reviewed, findings recorded",E-006,F-002;F-005;F-008;F-012,Static review; Windows runtime not exercised
+07,Security and privacy,D,Applicable,Implemented,"Reviewed, findings recorded",E-008,F-031,Static review; Windows runtime not exercised
+08,"Protocol, standards and ecosystem compatibility",B,Applicable,Implemented,Partially reviewed,E-006,F-012;F-015,CCD and DDC behaviour on real drivers not observed
+09,Algorithmic efficiency and computational complexity,B,Applicable,Implemented,"Reviewed, no material findings",E-006,F-035,No measurements taken; only optional F-035
+10,Testing and quality assurance strategy,C,Applicable,Implemented,"Reviewed, findings recorded",E-007,F-010;F-017;F-022,Static review; Windows runtime not exercised
+11,Human-centric UX/UI design,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-006;F-024;F-026;F-027;F-028,Static review; Windows runtime not exercised
+12,Accessibility and inclusive design,A,Applicable,Implemented,Partially reviewed,E-005,F-028,Automated axe checks only; no screen-reader or physical keyboard pass
+13,Feature interoperability and behavioral consistency,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-004;F-006;F-024;F-027;F-028,Static review; Windows runtime not exercised
+14,Business logic and functional accuracy,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-004;F-025,Static review; Windows runtime not exercised
+15,Automation and intelligent defaults,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-004;F-027;F-029,Static review; Windows runtime not exercised
+16,User control and error prevention,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-004;F-005;F-006;F-025;F-026,Static review; Windows runtime not exercised
+17,Internationalization and localization,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-025,Static review; Windows runtime not exercised
+18,"Performance, throughput and responsiveness",C,Applicable,Implemented,Partially reviewed,E-007,F-035,No measurements possible in this environment; no targets exist
+19,Scalability and capacity planning,C,Applicable (minimal scale),Implemented,"Reviewed, no material findings",E-007,,"Scale is a handful of monitors, profiles and local clients"
+20,Resource management and scheduling,C,Applicable,Implemented,"Reviewed, findings recorded",E-007,F-009;F-035,Static review; Windows runtime not exercised
+21,"Search, query and data-access optimization",B,Not applicable,n/a,Not applicable,E-006,,"No database, index or query layer: one TOML file and one JSON file read whole"
+22,"Data retrieval, processing and caching",C,Applicable,Implemented,"Reviewed, findings recorded",E-007,F-008;F-035,Static review; Windows runtime not exercised
+23,Storage and resource lifecycle,C,Applicable,Implemented,"Reviewed, findings recorded",E-007,F-008;F-035,Static review; Windows runtime not exercised
+24,Edge cases and failure modes,C,Applicable,Implemented,"Reviewed, findings recorded",E-007,F-001;F-007;F-009;F-018;F-019,Static review; Windows runtime not exercised
+25,"Fault tolerance, resilience and recovery",C,Applicable,Implemented,"Reviewed, findings recorded",E-007,F-001;F-007;F-008;F-009;F-018;F-023,Static review; Windows runtime not exercised
+26,Backup and disaster recovery,C,Applicable,Implemented,"Reviewed, findings recorded",E-007,F-008;F-021,Static review; Windows runtime not exercised
+27,Code quality and engineering standards,B,Applicable,Implemented,"Reviewed, findings recorded",E-006,F-002;F-003;F-009;F-013;F-016,Static review; Windows runtime not exercised
+28,Maintainability and extensibility,B,Applicable,Implemented,"Reviewed, findings recorded",E-006,F-016;F-035,Static review; Windows runtime not exercised
+29,Dependency and software supply-chain management,D,Applicable,Implemented,"Reviewed, findings recorded",E-008,F-033;F-035,Static review; Windows runtime not exercised
+30,Configuration and state management,B,Applicable,Implemented,"Reviewed, findings recorded",E-006,F-002;F-003;F-005;F-014,Static review; Windows runtime not exercised
+31,Development workflow and quality governance,D,Applicable,Implemented,"Reviewed, findings recorded",E-008,F-033,Static review; Windows runtime not exercised
+32,Documentation and knowledge management,D,Applicable,Implemented,"Reviewed, findings recorded",E-008,F-011;F-030;F-032,Static review; Windows runtime not exercised
+33,Cross-platform compatibility and portability,D,Applicable (Windows 10/11 only),Implemented for x64,Partially reviewed,E-008,F-034,ARM64 and WebView2-absent paths have no test evidence
+34,"Deployment, installation and packaging",D,Applicable,Implemented,"Reviewed, findings recorded",E-008,F-011;F-032;F-034,Static review; Windows runtime not exercised
+35,"Observability, logging and diagnostics",C,Applicable,Implemented,"Reviewed, findings recorded",E-007,F-020;F-021,Static review; Windows runtime not exercised
+36,"Updates, migrations and backward compatibility",D,Applicable,Implemented,"Reviewed, findings recorded",E-008,F-005;F-021,Static review; Windows runtime not exercised
+37,Operational management and supportability,D,Applicable,Implemented,"Reviewed, findings recorded",E-008,F-021,Static review; Windows runtime not exercised
+38,Cost and operational efficiency,D,Applicable (CI minutes only),n/a,"Reviewed, no material findings",E-008,F-033,"No paid services, hosting or telemetry"
+39,"Legal, regulatory and licensing compliance",D,Applicable,Implemented,"Reviewed, findings recorded",E-008,F-011,Static review; Windows runtime not exercised
+40,Production readiness and release qualification,C,Applicable,Implemented,"Reviewed, findings recorded",E-007,F-017,Static review; Windows runtime not exercised
+41,End-to-end integration and system consistency,C,Applicable,Implemented,"Reviewed, findings recorded",E-007,F-017;F-020,Static review; Windows runtime not exercised
+42,Architectural complexity and technical debt reassessment,B,Applicable,Implemented,"Reviewed, no material findings",E-006,F-014;F-035,Related items F-014 and F-035 only
+43,Requirements reconciliation and traceability,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-024;F-030,Static review; Windows runtime not exercised
+44,Independent comprehensive final review,Parent,Applicable,n/a,"Reviewed, findings recorded",E-009;E-010;E-011;E-012;E-013,,Parent re-read the code for F-001 and F-002 only; other findings rest on one specialist each; no Windows runtime
+45,Implementation and architecture drift,B,Applicable,Implemented,"Reviewed, findings recorded",E-006,F-003;F-012;F-014;F-015,Static review; Windows runtime not exercised
+46,Dead code and redundancy elimination,B,Applicable,Implemented,"Reviewed, findings recorded",E-006,F-035,Static review; Windows runtime not exercised
+47,Legacy modernization,B,Applicable,Implemented,"Reviewed, no material findings",E-006,F-035,Only optional F-035
+48,Historical defect and regression analysis,C,Applicable,Implemented,"Reviewed, findings recorded",E-007,F-001;F-008;F-010,Static review; Windows runtime not exercised
+49,Refactoring and consolidation opportunities,B,Applicable,Implemented,"Reviewed, findings recorded",E-006,F-009;F-016;F-035,Static review; Windows runtime not exercised
+50,Feature utilization and effectiveness,A,Applicable (intent only),Pre-release,Partially reviewed,E-005,F-030,No usage data exists for a single-user pre-release tool
+51,Implementation completeness and gap analysis,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-017;F-026;F-030,Static review; Windows runtime not exercised
+52,Development sequencing and dependency analysis,B,Applicable,Implemented,"Reviewed, no material findings",E-006,,Sequencing is recorded in REMEDIATION_ROADMAP.md
+53,Architectural feasibility and proof of concept,B,Applicable,Implemented,Partially reviewed,E-006,,No recorded proof on other GPU or dock vendors
+54,Rework prevention and development efficiency,B,Applicable,Implemented,"Reviewed, findings recorded",E-006,F-002,Static review; Windows runtime not exercised
+55,Temporary implementation and workaround review,C,Applicable,Implemented,"Reviewed, no material findings",E-007,F-022,"No TODO, stub or skipped test found; timing waits tracked under F-022"
+56,Requirement-to-implementation alignment,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-004;F-024;F-027;F-030,Static review; Windows runtime not exercised
+57,Premature optimization and abstraction,B,Applicable,Implemented,"Reviewed, no material findings",E-006,F-035,Only optional F-035
+58,Remaining development roadmap optimization,A,Applicable,Implemented,"Reviewed, findings recorded",E-005,F-017,Static review; Windows runtime not exercised
