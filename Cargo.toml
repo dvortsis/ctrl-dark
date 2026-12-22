@@ -31,7 +31,7 @@ clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tao = "0.38"
-toml = "0.9"
+toml = "1.2"
 wry = { version = "0.58", default-features = false }
 windows-sys = { version = "0.59", features = [
     "Win32_Devices_Display",
