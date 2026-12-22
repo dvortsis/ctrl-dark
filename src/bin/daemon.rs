@@ -42,11 +42,19 @@ fn main() {
         return;
     }
 
+    // Before any window exists: window restore and the tray icon work in real pixels.
+    let dpi_aware = monitor_toggle::win_util::enable_per_monitor_dpi_awareness();
+
     logging::init(config::log_path());
     logging::info(format!(
         "Ctrl + Dark daemon (monitor-toggled) v{} starting",
         env!("CARGO_PKG_VERSION")
     ));
+    if !dpi_aware {
+        logging::warn(
+            "Per-monitor DPI awareness was refused; window restore may be imprecise on mixed-scaling displays",
+        );
+    }
     // The release profile aborts on panic, so record the reason before the process dies.
     std::panic::set_hook(Box::new(|info| {
         logging::error(format!("Daemon panicked and will exit: {info}"));

@@ -1002,6 +1002,8 @@ impl Controller {
             ) {
                 logging::info("System resume detected; verifying display recovery");
                 self.trigger_recover(false);
+            } else if self.phase == DaemonPhase::SelectiveOff {
+                logging::info("System resume detected; keeping selectively-off displays off");
             }
             return;
         }
@@ -1946,8 +1948,12 @@ fn should_resleep_on_console_wake(phase: &DaemonPhase, session_locked: bool) -> 
     *phase == DaemonPhase::LockedOff && !session_locked
 }
 
+/// Resume runs recovery only when no monitor is off on purpose. In `SelectiveOff` the
+/// display-change handler re-disables anything Windows switched back on, as for a hot-plug.
 fn should_recover_on_resume(enabled: bool, phase: &DaemonPhase, session_locked: bool) -> bool {
-    enabled && *phase != DaemonPhase::LockedOff && !session_locked
+    enabled
+        && !matches!(phase, DaemonPhase::LockedOff | DaemonPhase::SelectiveOff)
+        && !session_locked
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3430,6 +3436,12 @@ mod safety_invariant_tests {
         assert!(!should_recover_on_resume(
             true,
             &DaemonPhase::LockedOff,
+            false
+        ));
+        // Monitors the user turned off stay off across a resume.
+        assert!(!should_recover_on_resume(
+            true,
+            &DaemonPhase::SelectiveOff,
             false
         ));
     }

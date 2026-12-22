@@ -366,14 +366,9 @@ pub fn query_displays(include_inactive: bool) -> Result<Vec<DisplayInfo>, String
         });
     }
 
-    displays.sort_by(|a, b| {
-        b.active
-            .cmp(&a.active)
-            .then_with(|| b.is_primary.cmp(&a.is_primary))
-            .then_with(|| a.position.0.cmp(&b.position.0))
-            .then_with(|| a.position.1.cmp(&b.position.1))
-            .then_with(|| a.friendly_name.cmp(&b.friendly_name))
-    });
+    // State-independent order, so a 1-based index names the same monitor before and
+    // after a toggle.
+    displays.sort_by(super::stable_display_order);
 
     Ok(displays)
 }

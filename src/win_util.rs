@@ -144,6 +144,16 @@ pub fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Opts the process into per-monitor DPI awareness (v2) so window and monitor rectangles
+/// are real pixels on every display instead of values scaled for the primary one.
+/// Must run before the process creates a window. Returns false when Windows refuses.
+pub fn enable_per_monitor_dpi_awareness() -> bool {
+    use windows_sys::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

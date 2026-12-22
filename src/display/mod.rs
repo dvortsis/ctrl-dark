@@ -154,8 +154,46 @@ pub fn matches_selector(display: &DisplayInfo, index_1based: usize, selector: &s
         || display.gdi_name.to_ascii_lowercase() == lower
 }
 
+/// Order that depends only on what a monitor is, never on whether it is on, primary or
+/// where it sits: internal panel first, then by name, then by `stable_key`.
+pub fn stable_display_order(a: &DisplayInfo, b: &DisplayInfo) -> std::cmp::Ordering {
+    let rank = |d: &DisplayInfo| d.role != DisplayRole::Internal;
+    rank(a)
+        .cmp(&rank(b))
+        .then_with(|| {
+            a.friendly_name
+                .to_ascii_lowercase()
+                .cmp(&b.friendly_name.to_ascii_lowercase())
+        })
+        .then_with(|| {
+            a.stable_key
+                .to_ascii_lowercase()
+                .cmp(&b.stable_key.to_ascii_lowercase())
+        })
+}
+
+/// [`matches_selector`] within a display list: a selector that is exactly one display's
+/// `stable_key` selects only that display, even when the key is a substring of another's.
+pub fn matches_selector_in(
+    displays: &[DisplayInfo],
+    display: &DisplayInfo,
+    index_1based: usize,
+    selector: &str,
+) -> bool {
+    let sel = selector.trim();
+    if displays
+        .iter()
+        .any(|d| d.stable_key.eq_ignore_ascii_case(sel))
+    {
+        return display.stable_key.eq_ignore_ascii_case(sel);
+    }
+    matches_selector(display, index_1based, sel)
+}
+
 /// Resolves which `stable_key`s from `displays` match `scope`.
 pub fn resolve_scope_keys(displays: &[DisplayInfo], scope: &TargetScope) -> Vec<String> {
+    let matches_selector =
+        |d: &DisplayInfo, idx: usize, sel: &str| matches_selector_in(displays, d, idx, sel);
     match scope {
         TargetScope::All => displays.iter().map(|d| d.stable_key.clone()).collect(),
         TargetScope::ExternalsOnly => displays
@@ -410,5 +448,61 @@ mod tests {
         displays[0].active = false;
         assert!(is_scope_satisfied_in_selective_off(&displays, &exc_only));
         assert!(!is_scope_satisfied_in_selective_off(&displays, &combo));
+    }
+
+    #[test]
+    fn display_order_ignores_active_state_primary_and_position() {
+        let mut displays = sample_displays();
+        displays.reverse();
+        displays.sort_by(stable_display_order);
+        let before: Vec<String> = displays.iter().map(|d| d.stable_key.clone()).collect();
+        assert_eq!(displays[0].role, DisplayRole::Internal);
+
+        // Turning a monitor off changes active, primary and position, but not its number.
+        displays[0].active = false;
+        displays[0].is_primary = false;
+        displays[0].position = (0, 0);
+        displays[1].is_primary = true;
+        displays[1].position = (0, 0);
+        displays.sort_by(stable_display_order);
+        let after: Vec<String> = displays.iter().map(|d| d.stable_key.clone()).collect();
+        assert_eq!(before, after);
+        assert_eq!(
+            resolve_scope_keys(&displays, &TargetScope::Monitor("2".into())),
+            vec![before[1].clone()]
+        );
+    }
+
+    #[test]
+    fn identical_models_order_by_stable_key() {
+        let mut a = sample_displays().remove(1);
+        let mut b = a.clone();
+        a.stable_key = "display#aus1641#9&64eeb96&0&uid257".into();
+        b.stable_key = "display#aus1641#9&64eeb96&0&uid256".into();
+        let mut displays = [a, b];
+        displays.sort_by(stable_display_order);
+        assert!(displays[0].stable_key.ends_with("uid256"));
+    }
+
+    #[test]
+    fn full_stable_key_selects_only_that_display() {
+        let mut a = sample_displays().remove(1);
+        let mut b = a.clone();
+        a.stable_key = "display#aus1641#9&64eeb96&0&uid25".into();
+        b.stable_key = "display#aus1641#9&64eeb96&0&uid256".into();
+        let displays = vec![a, b];
+        // The first key is a substring of the second.
+        assert_eq!(
+            resolve_scope_keys(
+                &displays,
+                &TargetScope::Monitor("DISPLAY#AUS1641#9&64eeb96&0&uid25".into())
+            ),
+            vec!["display#aus1641#9&64eeb96&0&uid25"]
+        );
+        // A partial key, name or EDID code still matches by substring.
+        assert_eq!(
+            resolve_scope_keys(&displays, &TargetScope::Monitor("aus1641".into())).len(),
+            2
+        );
     }
 }

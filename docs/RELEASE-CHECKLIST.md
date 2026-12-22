@@ -29,3 +29,6 @@ Automated tests cannot power-cycle monitors, lock the session or unplug a dock. 
 | 17 | Open **New Configuration**, cause an error, then **Test Layout Now** | The preview bar appears and the layout reverts after 15 seconds | | |
 | 18 | Run `monitor-toggle.exe daemon reload`, `status`, and `bench` with no arguments | Reload succeeds; status prints; `bench` refuses without `--except` | | |
 | 19 | Turn on Narrator and tab through the control panel and one dialog | Every control is announced with its name and state | | |
+| 20 | Turn one external off from the panel, put the PC to sleep, resume and sign in | That monitor is still off; the others are on with the same layout; the log says `keeping selectively-off displays off` | | |
+| 21 | Set two monitors to different scaling (for example 100% and 150%), place a window on each, press `Ctrl+Alt+M` twice | Each window returns to the same monitor and rectangle; the tray icon is sharp; no DPI warning in the log | | |
+| 22 | Run `monitor-toggle.exe monitors`, then `toggle 2` twice, then `monitors` again | The same monitor goes off and comes back; the numbering is identical in both listings and in the tray menu | | |

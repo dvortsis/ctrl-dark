@@ -1150,6 +1150,16 @@
     );
   }
 
+  // Mirrors matches_selector_in in src/display/mod.rs: a full stable_key selects only
+  // that monitor, even when it is a substring of another monitor's key.
+  function selectorMatchesInList(sel, mon, index1Based, monitors) {
+    const s = (sel || '').trim().toLowerCase();
+    if (s && monitors.some((m) => (m.stable_key || '').toLowerCase() === s)) {
+      return (mon.stable_key || '').toLowerCase() === s;
+    }
+    return selectorMatchesMonitor(sel, mon, index1Based);
+  }
+
   function isLiteralMonitorSelector(sel, mon) {
     const s = (sel || '').trim().toLowerCase();
     if (!s) return false;
@@ -1339,9 +1349,9 @@
     const staysOn = [];
     const turnsOff = [];
 
-    builderMonitors.filter((mon) => mon.available).forEach((mon, idx) => {
-      const inInc = include.some((s) => selectorMatchesMonitor(s, mon, idx + 1));
-      const inExc = exclude.some((s) => selectorMatchesMonitor(s, mon, idx + 1));
+    builderMonitors.filter((mon) => mon.available).forEach((mon, idx, list) => {
+      const inInc = include.some((s) => selectorMatchesInList(s, mon, idx + 1, list));
+      const inExc = exclude.some((s) => selectorMatchesInList(s, mon, idx + 1, list));
       const shouldTurnOff = include.length ? !inInc || inExc : inExc;
       if (shouldTurnOff) turnsOff.push(mon.friendly_name);
       else staysOn.push(mon.friendly_name);

@@ -177,7 +177,7 @@ Select the full-sleep mode in the Control Panel under **Full-sleep wake behavior
 Configure Windows lock and unlock automation as two independent options in the Control Panel, the system tray right-click menu, or `config.toml`:
 
 - **Lock computer when turning off monitors** (`lock_workstation_on_sleep`): Calls Windows `LockWorkStation` when turning off monitors via full sleep or selective-off profiles and toggles (automatic hot-plug re-disables do not re-lock). If Windows rejects the lock call during full sleep, blanking aborts and raises an alert instead of darkening screens while unlocked. Input locking (`hotkey_only`) stands down whenever Windows locks the session or the PC suspends, including an idle auto-lock while monitors are off, so the Windows sign-in screen stays visible and accepts your password or PIN.
-- **Turn monitors back on when unlocking Windows** (`wake_on_session_unlock`): Subscribes to Windows session unlock notifications (`WTS_SESSION_UNLOCK`) and wakes or restores all displays with full topology recovery when you unlock Windows from full sleep or `SelectiveOff`. While locked, display change and wake recovery handlers stay paused so background lock-screen events cannot disrupt the sign-in screen.
+- **Turn monitors back on when unlocking Windows** (`wake_on_session_unlock`): Subscribes to Windows session unlock notifications (`WTS_SESSION_UNLOCK`) and wakes or restores all displays with full topology recovery whenever you unlock Windows. From full sleep or `SelectiveOff` that turns the monitors back on; when everything is already on it only verifies the layout, as a safety net. While locked, display change and wake recovery handlers stay paused so background lock-screen events cannot disrupt the sign-in screen.
 
 Both toggles act independently. Enable either option alone or together from **Startup & display recovery options** or the tray items **Lock Computer When Turning Off Monitors** and **Turn Monitors On When Unlocking**.
 
@@ -217,7 +217,7 @@ All persistent settings live in `%APPDATA%\monitor-toggle\config.toml`. You can 
 | `theme` | Persists the Control Panel color theme (`"system"`, `"light"`, or `"dark"`) | `"system"` | Updated from the Control Panel appearance selector via `set_theme`. |
 | `wake_mode` | Controls input locking while all monitors sleep | `"hotkey_only"` | Alternatives: `"any_input"`. `Esc` × 3 unlocks `hotkey_only`. |
 | `lock_workstation_on_sleep` | Locks Windows (`LockWorkStation`) when turning off monitors (full sleep or selective off) | `false` | Independent of `wake_on_session_unlock`. Excluded on automatic hot-plug re-disables. |
-| `wake_on_session_unlock` | Wakes/restores displays and runs recovery on `WTS_SESSION_UNLOCK` | `false` | Independent of `lock_workstation_on_sleep`. Works from full sleep and `SelectiveOff`. |
+| `wake_on_session_unlock` | Wakes/restores displays and runs recovery on `WTS_SESSION_UNLOCK` | `false` | Independent of `lock_workstation_on_sleep`. Runs on every unlock: wakes from full sleep and `SelectiveOff`, and verifies the layout when nothing is off. |
 | `hotkeys.toggle_all` | Global hotkey to toggle all displays off/on | `"Ctrl+Alt+M"` | Set `""` to disable the global hotkey. |
 | `hotkeys.toggle_externals` | Global hotkey to toggle external/USB displays only | `"Ctrl+Alt+E"` | Keeps the internal panel ON. |
 | `hotkeys.force_recover` | Blind force-recover and external path bounce hotkey | `"Ctrl+Alt+Shift+M"` | Works even when monitors stay black. |
@@ -227,7 +227,7 @@ All persistent settings live in `%APPDATA%\monitor-toggle\config.toml`. You can 
 | `recovery.ddc_assist` | Sends bounded DDC/CI VCP `0xD6 = 0x01` wake commands to external monitors | `true` | Shared `750 ms` batch budget; at most 8 stalled workers capped. |
 | `recovery.always_bounce_monitors` | List of display names, EDID codes, or keys always retrained on wake | `[]` | Forces Stage 3 retrain for listed panels. |
 | `recovery.restore_windows` | Saves and asynchronously restores displaced window bounds after wake | `true` | Uses `SWP_ASYNCWINDOWPOS` + `ShowWindowAsync`. |
-| `recovery.recover_on_system_wake` | Runs topology verification on `PBT_APMRESUMEAUTOMATIC` and display wake events | `true` | Ignored while `LockedOff`. |
+| `recovery.recover_on_system_wake` | Runs topology verification on `PBT_APMRESUMEAUTOMATIC` and display wake events | `true` | Ignored while `LockedOff` and while `SelectiveOff`: monitors you turned off stay off across a resume. |
 | `recovery.blackout_curtain_when_locked` | Shows a black top-most curtain during `hotkey_only` lock mode | `true` | Covers wake flashes before `SC_MONITORPOWER` settles. |
 | `recovery.audio_cue_on_force_recover` | Plays a confirmation beep after `Force Recover` finishes | `true` | Helps verify recovery completion if screens are dark. |
 
@@ -297,9 +297,9 @@ Run commands from the repository root (`target\release\`) or wherever you keep t
 
 | Command | Action |
 |---|---|
-| `monitor-toggle.exe monitors` | Lists connected and active CCD displays with roles, GDI names, resolutions, positions, and `stable_key`s. |
+| `monitor-toggle.exe monitors` | Lists connected and active CCD displays in a fixed order (internal panel first, then by name) with roles, GDI names, resolutions, positions, and `stable_key`s. |
 | `monitor-toggle.exe snapshot` | Captures and saves the current active display layout to `last-known-good.json`. |
-| `monitor-toggle.exe toggle [scope] [--except A,B]` | Toggles `all`, `externals`, `internal`, `!A,B`, or display selectors (name substring, EDID code, `stable_key`, GDI name, or 1-based index). |
+| `monitor-toggle.exe toggle [scope] [--except A,B]` | Toggles `all`, `externals`, `internal`, `!A,B`, or display selectors (name substring, EDID code, `stable_key`, GDI name, or 1-based index). Numbers follow the order printed by `monitors`: internal panel first, then by name, so a number means the same monitor whether it is on or off. A full `stable_key` selects exactly that monitor. |
 | `monitor-toggle.exe off [scope] [--except A,B] [--mode hotkey-only\|any-input]` | Turns matching monitors off (with optional wake-mode override). |
 | `monitor-toggle.exe on` | Wakes sleeping displays and runs standard display recovery. |
 | `monitor-toggle.exe recover [--hard] [--standalone]` | Runs standard or `--hard` link-bounce recovery; `--standalone` recovers even if the daemon is stopped. |
@@ -392,6 +392,10 @@ If a running `monitor-toggled.exe` locks release executables during a rebuild, s
 Remaining work is tracked in [docs/PLAN.md](docs/PLAN.md); run [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md) on real hardware before calling a build release-ready. The latest full audit is in [docs/audit-2026-12-22/](docs/audit-2026-12-22/FINAL_AUDIT_REPORT.md). On a machine without Microsoft Edge, run the browser suite with `PW_CHANNEL=chromium`.
 
 For implementation history and hardware notes, see [REVIEW.md](docs/REVIEW.md), [REVIEW-2.md](docs/REVIEW-2.md), [REVIEW-3.md](docs/REVIEW-3.md), [REVIEW-4.md](docs/REVIEW-4.md), and [REVIEW-5.md](docs/REVIEW-5.md).
+
+## License
+
+Ctrl + Dark is released under the [MIT License](LICENSE). The open-source crates it is built from are listed with their licences in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); regenerate that file with `python scripts/gen_third_party_notices.py` after changing dependencies.
 
 ---
 

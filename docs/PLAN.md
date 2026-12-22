@@ -5,7 +5,7 @@ Last updated 22 December 2026, after the [sixth audit](audit-2026-12-22/FINAL_AU
 ## Where things stand
 
 - Every README feature is implemented. Nothing is stubbed.
-- The sixth audit found 35 items. 16 are fixed, 9 partly fixed, 9 open, 1 deferred.
+- The sixth audit found 35 items. 20 are fixed, 9 partly fixed, 5 open, 1 deferred.
 - No fix in the display, lock or hot-plug paths has been checked on real monitors yet. That is step 1.
 
 ## 1. Verify on hardware (next)
@@ -33,15 +33,17 @@ Four of the last six code commits fixed lock or hot-plug state bugs. Add the sea
 - [ ] Keep a hot-plug baseline separate from the tray menu cache (F-014c).
 - [ ] Retry the hard-bounce restore up to three times (F-023).
 
-## 4. Decisions for the owner
+## 4. Owner decisions (settled 22 December 2026)
 
-| Decision | Recommendation | Finding |
+All five were decided and implemented. Each still needs its hardware row in the release checklist.
+
+| Decision | Outcome | Finding |
 |---|---|---|
-| Licence for the public repository | MIT or Apache-2.0, plus a third-party notices file | F-011 |
-| Should system resume keep selectively-off monitors off? | Yes, as hot-plug already does | F-019 |
-| Should unlock wake also run when nothing is asleep? | Keep the code, correct the README wording | F-014d |
-| Per-monitor DPI awareness for the daemon | Yes, with a mixed-DPI window-restore test | F-015 |
-| Stable display order so `toggle 2` always means the same display | Yes; CLI and tray order change | F-012 |
+| Licence | MIT. `LICENSE` and a generated `THIRD-PARTY-NOTICES.md` added | F-011 |
+| Resume while monitors are selectively off | They stay off; resume recovery is skipped in `SelectiveOff` (checklist row 20) | F-019 |
+| Unlock wake when nothing is asleep | Code kept; README now says it runs on every unlock | F-014d |
+| Per-monitor DPI awareness | Daemon declares per-monitor v2 at start (checklist row 21) | F-015 |
+| Stable display order | Internal first, then name, then key; a full `stable_key` matches exactly (checklist row 22) | F-012 |
 
 ## 5. Snapshot safety and diagnostics
 
