@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
     GetSystemMetrics, PostMessageW, SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu, HICON,
-    HMENU, LR_DEFAULTCOLOR, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
+    HMENU, LR_DEFAULTCOLOR, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
     SM_CXSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP, WM_NULL,
 };
 
@@ -45,6 +45,8 @@ pub const MENU_TOGGLE_LOCK_ON_SLEEP: usize = 1011;
 pub const MENU_TOGGLE_WAKE_ON_UNLOCK: usize = 1012;
 pub const MENU_WAKE_ALL: usize = 1013;
 pub const MENU_MONITOR_BASE: usize = 2000;
+/// One entry per display in the Refresh Display submenu.
+pub const MENU_REFRESH_BASE: usize = 2500;
 pub const MENU_RULE_BASE: usize = 3000;
 
 pub struct TrayMenuData {
@@ -228,6 +230,7 @@ pub fn show_context_menu_for_hwnd(data: &TrayMenuData) {
                 append_item(hmenu, flags, MENU_MONITOR_BASE + idx, &label);
             }
         }
+        append_refresh_submenu(hmenu, &data.displays);
     }
 
     unsafe {
@@ -371,6 +374,26 @@ fn append_item(hmenu: HMENU, flags: u32, id: usize, label: &str) {
     let w = to_wide_null(&escaped);
     unsafe {
         AppendMenuW(hmenu, flags, id, w.as_ptr());
+    }
+}
+
+fn append_refresh_submenu(hmenu: HMENU, displays: &[DisplayInfo]) {
+    let submenu: HMENU = unsafe { CreatePopupMenu() };
+    if submenu.is_null() {
+        return;
+    }
+    for (idx, d) in displays.iter().enumerate().filter(|(_, d)| d.available) {
+        append_item(
+            submenu,
+            MF_STRING,
+            MENU_REFRESH_BASE + idx,
+            &d.friendly_name,
+        );
+    }
+    let label = to_wide_null("Refresh Display");
+    // Ownership of the submenu passes to the parent, which destroys it.
+    if unsafe { AppendMenuW(hmenu, MF_POPUP, submenu as usize, label.as_ptr()) } == 0 {
+        unsafe { DestroyMenu(submenu) };
     }
 }
 

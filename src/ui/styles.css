@@ -1326,7 +1326,9 @@ dialog::backdrop {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
 
-.monitor-card-top > .btn { flex-shrink: 0; }
+.monitor-card-top > .btn,
+.monitor-card-foot > .btn { flex-shrink: 0; }
+.monitor-card-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 0.5rem; }
 
 @media (forced-colors: active) {
   .btn,

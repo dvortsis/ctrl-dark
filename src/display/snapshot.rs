@@ -38,6 +38,24 @@ pub struct SavedVideoSignalInfo {
     pub scanline_ordering: i32,
 }
 
+impl SavedVideoSignalInfo {
+    pub fn from_win32(sig: &DISPLAYCONFIG_VIDEO_SIGNAL_INFO) -> Self {
+        Self {
+            pixel_rate: sig.pixelRate,
+            h_sync_num: sig.hSyncFreq.Numerator,
+            h_sync_den: sig.hSyncFreq.Denominator,
+            v_sync_num: sig.vSyncFreq.Numerator,
+            v_sync_den: sig.vSyncFreq.Denominator,
+            active_cx: sig.activeSize.cx,
+            active_cy: sig.activeSize.cy,
+            total_cx: sig.totalSize.cx,
+            total_cy: sig.totalSize.cy,
+            video_standard: unsafe { sig.Anonymous.videoStandard },
+            scanline_ordering: sig.scanLineOrdering,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SavedMonitorMode {
     pub stable_key: String,
@@ -110,19 +128,7 @@ pub fn capture_active_snapshot() -> Result<TopologySnapshot, String> {
             .and_then(|idx| raw.modes.get(idx))
             .filter(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET)
             .map(|m| unsafe { m.Anonymous.targetMode.targetVideoSignalInfo })
-            .map(|sig| SavedVideoSignalInfo {
-                pixel_rate: sig.pixelRate,
-                h_sync_num: sig.hSyncFreq.Numerator,
-                h_sync_den: sig.hSyncFreq.Denominator,
-                v_sync_num: sig.vSyncFreq.Numerator,
-                v_sync_den: sig.vSyncFreq.Denominator,
-                active_cx: sig.activeSize.cx,
-                active_cy: sig.activeSize.cy,
-                total_cx: sig.totalSize.cx,
-                total_cy: sig.totalSize.cy,
-                video_standard: unsafe { sig.Anonymous.videoStandard },
-                scanline_ordering: sig.scanLineOrdering,
-            });
+            .map(|sig| SavedVideoSignalInfo::from_win32(&sig));
 
         let next_group = source_groups.len() as u32;
         let source_group = *source_groups

@@ -127,6 +127,7 @@ To build Ctrl + Dark, capture your baseline display layout, and start the tray d
 Left-click the tray icon, right-click the tray icon and choose **Open Control Panel...**, or launch `CtrlDark.exe` while the daemon is running to open the Control Panel.
 
 - **Connected Displays:** Inspect active, off, and temporarily unplugged displays on the interactive 2D layout map. Select any monitor tile on the map or **Turn Off** on a monitor card to deactivate a single display, or select **Restore All** to wake displays to the saved snapshot.
+- **Refresh one display:** Select **Refresh** on a monitor card (or tray **Refresh Display**) when that monitor is stuck, shown as off, or running at a low resolution. It turns only that display off and on, restores its resolution, and leaves the other displays as they are. If Windows has lost the monitor entirely, Refresh makes Windows look for monitors again, which can make the others flicker once.
 - **Quick layout actions:** Use **Toggle Externals**, **Sleep All**, **Capture Snapshot**, **Wake All**, or **Force Recover** in the header and display toolbar.
 - **Monitor Configurations & Shortcuts:** Create unlimited profiles selecting **Include (ON)**, **Exclude (OFF)**, or **Auto** per monitor, with optional global shortcuts or blank shortcuts for tray-only toggling.
 - **Global Shortcuts, Recovery & Appearance:** Press **Record** beside any shortcut box to capture a keybind (`Esc` cancels recording), adjust recovery timeouts and independent session lock/unlock toggles, manage **Desktop & Start Menu Launcher (`CtrlDark.exe`)** shortcuts, or switch between **System**, **Light**, and **Dark** themes immediately.
@@ -303,6 +304,7 @@ Run commands from the repository root (`target\release\`) or wherever you keep t
 | `monitor-toggle.exe off [scope] [--except A,B] [--mode hotkey-only\|any-input]` | Turns matching monitors off (with optional wake-mode override). |
 | `monitor-toggle.exe on` | Wakes sleeping displays and runs standard display recovery. |
 | `monitor-toggle.exe recover [--hard] [--standalone]` | Runs standard or `--hard` link-bounce recovery; `--standalone` recovers even if the daemon is stopped. |
+| `monitor-toggle.exe refresh <display> [--standalone]` | Refreshes one stuck, off, or low-resolution display. `<display>` is a number, name, EDID code, or `stable_key` from `monitors` and must match exactly one display. |
 | `monitor-toggle.exe daemon start\|stop\|status\|reload` | Starts, stops, or checks the background `monitor-toggled.exe` daemon, or reloads `config.toml` after a manual edit. Reports a daemon that is running but not responding instead of calling it stopped. |
 | `monitor-toggle.exe status` | Prints daemon PID, phase, active hotkeys, monitor counts, and last recovery summary. |
 | `monitor-toggle.exe ui [--browser] [--minimized]` | Opens the Control Panel or starts the daemon minimized. |
@@ -322,6 +324,7 @@ Run commands from the repository root (`target\release\`) or wherever you keep t
 3. **Stage 3 — Scanout Verification & Link Retrain:** Retrains displays missing a live GDI mode (`has_live_gdi_mode`), displays listed in `always_bounce_monitors`, `UsbIndirect` (DisplayLink) panels missing live scanout, or all active paths on `HardBounce` (`Ctrl+Alt+Shift+M` / `recover --hard`). When `HardBounce` is requested, external paths perform a `450 ms` targeted deactivate/reactivate bounce followed by `SDC_FORCE_MODE_ENUMERATION` and `ChangeDisplaySettingsExW(CDS_RESET)`.
 4. **Stage 4 — Window Bounds Restore:** Waits up to `200 ms` only when GDI monitors are not yet registered, then moves displaced top-level application windows back to their original monitor and maximized/normal bounds using `SWP_ASYNCWINDOWPOS` + `ShowWindowAsync` to prevent hung windows from blocking recovery.
 5. **Hot-Plug & Power-Button Guard:** In `SelectiveOff`, `WM_DEVICECHANGE(DBT_DEVNODES_CHANGED)` and `WM_DISPLAYCHANGE` track non-disabled monitor changes (`other_topology_changed`) over a `3 s` window (`500 ms` settle timer, `400 ms` cooldown, max `2` attempts). If Windows CCD reactivates an intentionally disabled monitor while another external monitor powers off or on, Ctrl + Dark re-deactivates it—unless zero other active displays remain, in which case it leaves the last screen ON for undock safety.
+6. **Single-Display Refresh:** Deactivates one path for `450 ms` and reapplies the layout, so other paths stay active. The resolution comes from the saved snapshot, then the previous snapshot, when either is higher than the live one; the monitor's own preferred mode is used only from a fallback resolution (`1024x768` or lower). A display that is the only active one is re-committed instead of turned off. After three failed attempts the previous layout is put back. Automatic snapshots never replace a saved resolution with a fallback one.
 
 </details>
 
@@ -343,6 +346,7 @@ Run commands from the repository root (`target\release\`) or wherever you keep t
 
 | Problem | Likely cause | Fix |
 |---|---|---|
+| One monitor is stuck, shown as off, or at a low resolution | Its link stalled, or Windows could not read the monitor's capabilities. | Select **Refresh** on its card, choose it under tray **Refresh Display**, or run `monitor-toggle.exe refresh <display>`. |
 | A display stays black after waking | Monitor link stalled or DP/HDMI/USB dock did not retrain on initial wake. | Press `Ctrl+Alt+Shift+M` or run `.\target\release\monitor-toggle.exe recover --hard --standalone` in PowerShell. |
 | Control Panel shows **Disconnected** or rejects actions | Daemon restarted with a new ephemeral HTTP port and token. | Close the window and left-click the tray icon (or run `CtrlDark.exe`) to open a fresh session URL. |
 | Tray or **Capture Snapshot** rejects saving | One or more connected monitors are currently off. | Select **Wake All** first, confirm all desired displays are ON, then select **Capture Snapshot**. |

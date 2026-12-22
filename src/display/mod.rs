@@ -3,6 +3,7 @@
 pub mod ccd;
 pub mod ddc;
 pub mod recovery;
+pub mod refresh;
 pub mod snapshot;
 
 use serde::{Deserialize, Serialize};
@@ -188,6 +189,24 @@ pub fn matches_selector_in(
         return display.stable_key.eq_ignore_ascii_case(sel);
     }
     matches_selector(display, index_1based, sel)
+}
+
+/// Displays matching `selector`. When a name matches exactly one display in full, displays
+/// that merely contain that text are left out.
+pub fn matching_displays<'a>(displays: &'a [DisplayInfo], selector: &str) -> Vec<&'a DisplayInfo> {
+    let matched: Vec<&DisplayInfo> = displays
+        .iter()
+        .enumerate()
+        .filter(|(idx, d)| matches_selector_in(displays, d, idx + 1, selector))
+        .map(|(_, d)| d)
+        .collect();
+    let mut named = matched
+        .iter()
+        .filter(|d| d.friendly_name.eq_ignore_ascii_case(selector.trim()));
+    match (named.next(), named.next()) {
+        (Some(only), None) => vec![*only],
+        _ => matched,
+    }
 }
 
 /// Resolves which `stable_key`s from `displays` match `scope`.

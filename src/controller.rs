@@ -30,6 +30,9 @@ use crate::display::ccd::{
 use crate::display::recovery::{
     run_recovery, send_monitors_off_power, RecoveryLevel, RecoveryReport, WakeContext,
 };
+use crate::display::refresh::{
+    find_refresh_target, is_fallback_resolution, run_refresh, RefreshReport, RefreshTarget,
+};
 use crate::display::snapshot::{
     apply_snapshot, capture_active_snapshot, load_snapshot, save_snapshot_atomic, TopologySnapshot,
 };
@@ -153,6 +156,13 @@ enum WorkerJob {
         saved_windows: Vec<SavedWindow>,
         wake_ctx: WakeContext,
     },
+    Refresh {
+        target: RefreshTarget,
+        config: Box<AppConfig>,
+        snapshot: Option<TopologySnapshot>,
+        saved_windows: Vec<SavedWindow>,
+        after_failed_recovery: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -172,6 +182,10 @@ pub enum WorkerResult {
     },
     Failed(String),
     RecoveryFinished(Result<RecoveryReport, String>),
+    RefreshFinished {
+        outcome: Result<RefreshReport, String>,
+        after_failed_recovery: bool,
+    },
     NoOp,
 }
 
@@ -182,6 +196,7 @@ pub enum DeferredUiAction {
     PreviewProfile(TargetScope),
     On,
     Recover(bool),
+    Refresh(RefreshTarget),
     SetWakeMode(WakeMode),
     SetTheme(ThemePreference),
     ReloadConfig,
@@ -821,6 +836,33 @@ impl Controller {
         self.update_tray_visual();
     }
 
+    /// Refreshes one display. Other actions wait, as they do during a recovery.
+    pub fn trigger_refresh(&mut self, target: RefreshTarget) {
+        if self.shutting_down {
+            return;
+        }
+        if let Some(reason) = refresh_block_reason(&self.phase) {
+            self.show_tray_balloon("Ctrl + Dark", reason);
+            return;
+        }
+        let after_failed_recovery = self.phase == DaemonPhase::RecoveryFailed;
+        self.selective_job_in_flight = false;
+        self.locked_hpd_reenforce_pending = false;
+        self.last_hpd_change_at = None;
+        self.last_hpd_diff.clear();
+        self.last_reenforce_at = None;
+        self.reenforce_attempts_for_hpd = 0;
+        self.phase = DaemonPhase::Recovering;
+        self.dispatch_worker(WorkerJob::Refresh {
+            target,
+            config: Box::new(self.config.clone()),
+            snapshot: self.snapshot.clone(),
+            saved_windows: self.saved_windows.clone(),
+            after_failed_recovery,
+        });
+        self.update_tray_visual();
+    }
+
     pub fn on_worker_done(&mut self) {
         while let Ok(completed) = self.worker_res_rx.try_recv() {
             if !should_apply_completion(completed.op_id, self.active_op_id) {
@@ -941,6 +983,27 @@ impl Controller {
                 WorkerResult::SelectiveNeedsFullSleep => {
                     self.selective_job_in_flight = false;
                     self.trigger_off(TargetScope::All, None, None);
+                }
+                WorkerResult::RefreshFinished {
+                    outcome,
+                    after_failed_recovery,
+                } => {
+                    let refreshed = outcome.is_ok();
+                    match outcome {
+                        Ok(report) => self.last_recovery_summary = Some(report.summary),
+                        Err(e) => self.notify_user(&e),
+                    }
+                    let live = query_displays(true).unwrap_or_default();
+                    self.disabled_keys = disabled_keys_after_refresh(&self.disabled_keys, &live);
+                    self.phase = if after_failed_recovery && !refreshed {
+                        DaemonPhase::RecoveryFailed
+                    } else if self.disabled_keys.is_empty() {
+                        DaemonPhase::ActiveOn
+                    } else {
+                        DaemonPhase::SelectiveOff
+                    };
+                    self.tray_displays = live;
+                    self.update_tray_visual();
                 }
                 WorkerResult::RecoveryFinished(outcome) => {
                     self.selective_job_in_flight = false;
@@ -1439,6 +1502,15 @@ impl Controller {
                     }
                 }
             }
+            id if id >= crate::tray::MENU_REFRESH_BASE => {
+                let idx = id - crate::tray::MENU_REFRESH_BASE;
+                if let Some(disp) = self.tray_displays.get(idx).cloned() {
+                    self.trigger_refresh(RefreshTarget {
+                        stable_key: disp.stable_key,
+                        friendly_name: disp.friendly_name,
+                    });
+                }
+            }
             id if id >= crate::tray::MENU_MONITOR_BASE => {
                 let idx = id - crate::tray::MENU_MONITOR_BASE;
                 if let Some(disp) = self.tray_displays.get(idx).cloned() {
@@ -1486,6 +1558,7 @@ impl Controller {
                 DeferredUiAction::PreviewProfile(scope) => self.trigger_preview(scope),
                 DeferredUiAction::On => self.trigger_on(),
                 DeferredUiAction::Recover(hard) => self.trigger_recover(hard),
+                DeferredUiAction::Refresh(target) => self.trigger_refresh(target),
                 DeferredUiAction::SetWakeMode(mode) => {
                     self.config.wake_mode = mode;
                     if let Err(e) = self.config.save() {
@@ -1821,6 +1894,14 @@ pub fn handle_ipc_request(ctrl_arc: &Arc<Mutex<Controller>>, req: IpcRequest) ->
                 monitors: None,
             }
         }
+        IpcRequest::Refresh { selector } => match queue_refresh(ctrl_arc, &selector) {
+            Ok(message) => IpcResponse::Ok {
+                message,
+                status: None,
+                monitors: None,
+            },
+            Err(message) => IpcResponse::Error { message },
+        },
         IpcRequest::SetWakeMode { mode } => {
             let mut ctrl = ctrl_arc.lock().expect("controller lock");
             ctrl.enqueue_ui_action(DeferredUiAction::SetWakeMode(mode));
@@ -1851,6 +1932,42 @@ pub fn handle_ipc_request(ctrl_arc: &Arc<Mutex<Controller>>, req: IpcRequest) ->
     }
 }
 
+/// Validates a refresh request and queues it for the daemon window thread.
+pub fn queue_refresh(ctrl_arc: &Arc<Mutex<Controller>>, selector: &str) -> Result<String, String> {
+    let live = query_displays(true)?;
+    let mut ctrl = ctrl_arc.lock().expect("controller lock");
+    if let Some(reason) = refresh_block_reason(&ctrl.phase) {
+        return Err(reason.into());
+    }
+    let target = find_refresh_target(&live, ctrl.snapshot.as_ref(), selector)?;
+    let message = format!("Refreshing {}", target.friendly_name);
+    ctrl.enqueue_ui_action(DeferredUiAction::Refresh(target));
+    Ok(message)
+}
+
+fn refresh_block_reason(phase: &DaemonPhase) -> Option<&'static str> {
+    match phase {
+        DaemonPhase::LockedOff | DaemonPhase::SleepingNormal => {
+            Some("All displays are sleeping. Use Wake All first.")
+        }
+        DaemonPhase::Recovering => {
+            Some("Display recovery is currently in progress; wait a moment and try again.")
+        }
+        DaemonPhase::ActiveOn | DaemonPhase::SelectiveOff | DaemonPhase::RecoveryFailed => None,
+    }
+}
+
+/// Displays that were already off stay off by intent; only ones that are now on drop out.
+fn disabled_keys_after_refresh(disabled: &[String], live: &[DisplayInfo]) -> Vec<String> {
+    let mut keys = reconcile_disabled_keys(disabled, live);
+    for d in live.iter().filter(|d| d.available && !d.active) {
+        if !keys.iter().any(|k| k.eq_ignore_ascii_case(&d.stable_key)) {
+            keys.push(d.stable_key.clone());
+        }
+    }
+    keys
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SelectiveOffPlan {
     SleepAll,
@@ -1870,8 +1987,31 @@ fn should_replace_durable_snapshot(
 ) -> bool {
     match prev_durable {
         None => true,
-        Some(prev) => live_snap.monitors.len() >= prev.monitors.len(),
+        Some(prev) => {
+            live_snap.monitors.len() >= prev.monitors.len()
+                && !has_dropped_to_fallback_resolution(prev, live_snap)
+        }
     }
+}
+
+/// True when a saved display now runs at a fallback resolution, possibly under a generic
+/// identity. Saving that automatically would make the fault the layout every wake restores.
+fn has_dropped_to_fallback_resolution(prev: &TopologySnapshot, live: &TopologySnapshot) -> bool {
+    let find = |snap: &TopologySnapshot, key: &str| {
+        snap.monitors
+            .iter()
+            .position(|m| m.stable_key.eq_ignore_ascii_case(key))
+    };
+    live.monitors
+        .iter()
+        .filter(|m| is_fallback_resolution(m.width, m.height))
+        .any(|m| match find(prev, &m.stable_key) {
+            Some(i) => !is_fallback_resolution(prev.monitors[i].width, prev.monitors[i].height),
+            None => prev
+                .monitors
+                .iter()
+                .any(|p| find(live, &p.stable_key).is_none()),
+        })
 }
 
 /// Picks the snapshot a wake should restore. The durable (dock) layout wins whenever it
@@ -2596,6 +2736,21 @@ fn worker_loop(
                     wake_ctx,
                 );
                 WorkerResult::RecoveryFinished(res)
+            }
+            WorkerJob::Refresh {
+                target,
+                config,
+                snapshot,
+                saved_windows,
+                after_failed_recovery,
+            } => {
+                let outcome = DisplayOpGuard::try_acquire(2000).and_then(|_op_guard| {
+                    run_refresh(&target, &config, snapshot.as_ref(), &saved_windows)
+                });
+                WorkerResult::RefreshFinished {
+                    outcome,
+                    after_failed_recovery,
+                }
             }
         };
 
@@ -3506,5 +3661,43 @@ mod safety_invariant_tests {
         assert!(should_auto_capture_snapshot(false, 2));
         assert!(!should_auto_capture_snapshot(false, 0));
         assert!(!should_auto_capture_snapshot(true, 1));
+    }
+
+    #[test]
+    fn automatic_capture_never_saves_a_fallback_resolution_over_a_good_one() {
+        let good = snap(&["a", "b"]);
+        let mut low = good.clone();
+        (low.monitors[1].width, low.monitors[1].height) = (1024, 768);
+        assert!(!should_replace_durable_snapshot(Some(&good), &low));
+        assert!(should_replace_durable_snapshot(Some(&low), &good));
+        assert!(should_replace_durable_snapshot(Some(&low), &low));
+
+        low.monitors[1].stable_key = "generic".into();
+        assert!(!should_replace_durable_snapshot(Some(&good), &low));
+
+        let mut added = good.clone();
+        added.monitors.push(low.monitors[1].clone());
+        assert!(should_replace_durable_snapshot(Some(&good), &added));
+
+        let mut smaller = good.clone();
+        (smaller.monitors[1].width, smaller.monitors[1].height) = (1600, 900);
+        assert!(should_replace_durable_snapshot(Some(&good), &smaller));
+    }
+
+    #[test]
+    fn refresh_keeps_other_displays_off_and_waits_for_other_operations() {
+        let live = vec![disp("a", true), disp("b", true), disp("c", false)];
+        assert_eq!(
+            disabled_keys_after_refresh(&keys(&["b", "c", "unplugged"]), &live),
+            keys(&["c", "unplugged"])
+        );
+        assert_eq!(disabled_keys_after_refresh(&[], &live), keys(&["c"]));
+
+        assert!(refresh_block_reason(&DaemonPhase::LockedOff).is_some());
+        assert!(refresh_block_reason(&DaemonPhase::SleepingNormal).is_some());
+        assert!(refresh_block_reason(&DaemonPhase::Recovering).is_some());
+        assert!(refresh_block_reason(&DaemonPhase::ActiveOn).is_none());
+        assert!(refresh_block_reason(&DaemonPhase::SelectiveOff).is_none());
+        assert!(refresh_block_reason(&DaemonPhase::RecoveryFailed).is_none());
     }
 }

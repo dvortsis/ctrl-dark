@@ -666,3 +666,23 @@ for (const theme of ['light', 'dark']) {
     });
   }
 }
+
+test('each display card refreshes only that display, including one Windows lost', async ({ page }) => {
+  const mock = await setup(page);
+  await page.getByRole('button', { name: 'Refresh Desk Display' }).click();
+  await expect.poll(() => mock.actions.length).toBe(1);
+  expect(mock.actions[0]).toEqual({ action: 'refresh_monitor', stable_key: 'display#external#2' });
+  const lost = page.getByRole('button', { name: 'Refresh Saved USB Display' });
+  await expect(lost).toBeEnabled();
+  await lost.click();
+  await expect.poll(() => mock.actions.length).toBe(2);
+  expect(mock.actions[1]).toEqual({ action: 'refresh_monitor', stable_key: 'display#usb#3' });
+
+  mock.state.status.state = 'recovering';
+  await page.locator('#btn-refresh').click();
+  await expect(lost).toBeDisabled();
+  mock.state.status.state = 'sleeping_normal';
+  await page.locator('#btn-refresh').click();
+  await expect(page.locator('#phase-badge')).toHaveText('Sleeping');
+  await expect(lost).toBeDisabled();
+});
