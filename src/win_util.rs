@@ -59,6 +59,16 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
     result
 }
 
+/// Copies a file that failed to load to `<name>.<tag>` beside it so a later save cannot
+/// destroy the user's original. Returns the copy's path on success.
+pub fn quarantine_file(path: &std::path::Path, tag: &str) -> Option<std::path::PathBuf> {
+    let mut name = path.file_name()?.to_os_string();
+    name.push(".");
+    name.push(tag);
+    let dest = path.with_file_name(name);
+    std::fs::copy(path, &dest).ok().map(|_| dest)
+}
+
 /// Encodes a Rust string slice as a null-terminated UTF-16 buffer for Win32 W-APIs.
 pub fn to_wide_null(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
@@ -132,6 +142,16 @@ pub fn now_unix_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// Opts the process into per-monitor DPI awareness (v2) so window and monitor rectangles
+/// are real pixels on every display instead of values scaled for the primary one.
+/// Must run before the process creates a window. Returns false when Windows refuses.
+pub fn enable_per_monitor_dpi_awareness() -> bool {
+    use windows_sys::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0 }
 }
 
 #[cfg(test)]

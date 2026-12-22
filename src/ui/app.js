@@ -116,7 +116,10 @@
         (recovering && isDisplayActionButton(button));
     });
     const snapshot = document.getElementById('btn-snapshot');
-    snapshot.disabled ||= appState?.status.state !== 'active_on';
+    // After a failed recovery the daemon accepts a capture so the current layout can
+    // become the new baseline once every display is on.
+    const snapshotPhase = appState?.status.state;
+    snapshot.disabled ||= snapshotPhase !== 'active_on' && snapshotPhase !== 'recovery_failed';
     snapshot.title = snapshot.disabled ? 'Wake all displays before replacing the recovery snapshot' : '';
     document.getElementById('btn-revert-settings').disabled =
       !connected || !settingsDirty || configBusy || submissionBusy || actionBusy;
@@ -239,12 +242,15 @@
       if (!entry) continue;
       const key = `${entry.isError ? 'err' : 'warn'}:${entry.msg}`;
       if (dismissedAlerts.get(source) === key) continue;
+      // Rewriting an unchanged alert on every poll can make screen readers repeat it.
+      if (currentAlertSource !== source || currentAlertKey !== key || banner.hidden) {
+        if (prefix) prefix.textContent = entry.isError ? 'Error: ' : 'Warning: ';
+        text.textContent = entry.msg;
+        banner.classList.toggle('is-error', entry.isError);
+        banner.hidden = false;
+      }
       currentAlertSource = source;
       currentAlertKey = key;
-      if (prefix) prefix.textContent = entry.isError ? 'Error: ' : 'Warning: ';
-      text.textContent = entry.msg;
-      banner.classList.toggle('is-error', entry.isError);
-      banner.hidden = false;
       return;
     }
     currentAlertSource = '';
@@ -886,6 +892,7 @@
     document.getElementById('opt-autostart').checked = settingsAutostartBase;
     document.getElementById('opt-start-minimized').checked = cfg.start_minimized_to_tray ?? true;
     document.getElementById('opt-lock-on-sleep').checked = Boolean(cfg.lock_workstation_on_sleep);
+    syncWakeModeLockHint();
     document.getElementById('opt-wake-on-unlock').checked = Boolean(cfg.wake_on_session_unlock);
     document.getElementById('opt-settle-timeout').value = String(rec.settle_timeout_ms ?? 4000);
     document.getElementById('opt-retrain-usb').checked = Boolean(rec.retrain_usb_displays_on_wake);
@@ -919,8 +926,16 @@
     }
   }
 
+  // Lock-on-sleep overrides hotkey-only wake; say so next to the wake-mode choice.
+  function syncWakeModeLockHint() {
+    const hint = document.getElementById('wake-mode-lock-hint');
+    if (hint) hint.hidden = !document.getElementById('opt-lock-on-sleep').checked;
+  }
+  document.getElementById('opt-lock-on-sleep').addEventListener('change', syncWakeModeLockHint);
+
+  // Resolves true only when the daemon accepted the request.
   async function runAction(payload) {
-    if (!connected || actionBusy || configBusy || submissionBusy) return;
+    if (!connected || actionBusy || configBusy || submissionBusy) return false;
     actionBusy = true;
     stateVersion++;
     syncControls();
@@ -936,8 +951,10 @@
       }
       showToast(resp.message || 'Done');
       setTimeout(refreshState, 450);
+      return true;
     } catch (err) {
       showAlert(err.message, true);
+      return false;
     } finally {
       actionBusy = false;
       syncControls();
@@ -980,6 +997,9 @@
 
   function keyTokenFromEvent(e) {
     const code = e.code || '';
+    // Prefer the character the layout produces (AZERTY "A" sits on the QWERTY "Q" key);
+    // the daemon registers layout-dependent virtual keys, not physical positions.
+    if (typeof e.key === 'string' && /^[a-z0-9]$/i.test(e.key)) return e.key.toUpperCase();
     if (code.startsWith('Key') && code.length === 4) return code.slice(3).toUpperCase();
     if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
     if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
@@ -1021,8 +1041,8 @@
         return;
       }
       const isFn = /^F([1-9]|1[0-9]|2[0-4])$/.test(token);
-      if (!e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && !isFn) {
-        // Require modifier unless F1..F24
+      if (!e.ctrlKey && !e.altKey && !e.metaKey && !isFn) {
+        // Require Ctrl, Alt or Win unless F1..F24: Shift alone would capture ordinary typing
         e.preventDefault();
         return;
       }
@@ -1069,6 +1089,13 @@
 
   function revertActivePreview() {
     if (!previewActive) return;
+    if (connected && (actionBusy || configBusy || submissionBusy)) {
+      // Another request is in flight; keep the preview pending and try again shortly
+      // instead of silently dropping the revert.
+      clearTimeout(previewRevertTimer);
+      previewRevertTimer = setTimeout(revertActivePreview, 500);
+      return;
+    }
     previewActive = false;
     clearPreviewTimers(true);
     if (connected) {
@@ -1121,6 +1148,16 @@
       (mon.friendly_name || '').toLowerCase().includes(s) ||
       (mon.gdi_name || '').toLowerCase() === s
     );
+  }
+
+  // Mirrors matches_selector_in in src/display/mod.rs: a full stable_key selects only
+  // that monitor, even when it is a substring of another monitor's key.
+  function selectorMatchesInList(sel, mon, index1Based, monitors) {
+    const s = (sel || '').trim().toLowerCase();
+    if (s && monitors.some((m) => (m.stable_key || '').toLowerCase() === s)) {
+      return (mon.stable_key || '').toLowerCase() === s;
+    }
+    return selectorMatchesMonitor(sel, mon, index1Based);
   }
 
   function isLiteralMonitorSelector(sel, mon) {
@@ -1312,9 +1349,9 @@
     const staysOn = [];
     const turnsOff = [];
 
-    builderMonitors.filter((mon) => mon.available).forEach((mon, idx) => {
-      const inInc = include.some((s) => selectorMatchesMonitor(s, mon, idx + 1));
-      const inExc = exclude.some((s) => selectorMatchesMonitor(s, mon, idx + 1));
+    builderMonitors.filter((mon) => mon.available).forEach((mon, idx, list) => {
+      const inInc = include.some((s) => selectorMatchesInList(s, mon, idx + 1, list));
+      const inExc = exclude.some((s) => selectorMatchesInList(s, mon, idx + 1, list));
       const shouldTurnOff = include.length ? !inInc || inExc : inExc;
       if (shouldTurnOff) turnsOff.push(mon.friendly_name);
       else staysOn.push(mon.friendly_name);
@@ -1336,7 +1373,11 @@
     } else {
       const none = document.createElement('span');
       none.className = 'meta-text';
-      none.textContent = 'None (all displays enter power-off sleep)';
+      // The daemon refuses a keep list that matches no connected display rather than
+      // sleeping everything, so the preview must say so.
+      none.textContent = include.length
+        ? 'None. No connected display matches the Include list, so this profile is refused until one is connected.'
+        : 'None (all displays enter power-off sleep)';
       rowOn.append(none);
     }
 
@@ -1414,14 +1455,18 @@
     }
     const action = document.querySelector('input[name="cfg_action"]:checked')?.value || 'toggle';
     clearPreviewTimers(true);
-    await runAction({
+    // A stale error from an earlier attempt must not decide whether this preview started.
+    const staleAlert = document.getElementById('config-alert');
+    if (staleAlert) staleAlert.hidden = true;
+    const applied = await runAction({
       action: 'apply_preview',
       include,
       exclude,
       off_only: action === 'off',
     });
-    if (document.getElementById('config-alert')?.hidden) {
+    if (applied) {
       previewActive = true;
+      showToast('Preview applied. It reverts in 15 seconds unless you choose Keep Preview.');
       previewRemaining = 15;
       const bar = document.getElementById('config-preview-bar');
       const txt = document.getElementById('config-preview-text');

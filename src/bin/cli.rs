@@ -124,7 +124,7 @@ enum Commands {
     /// Benchmark live selective-off and recovery latency across stages
     Bench {
         /// Displays to keep ON during selective-off benchmark (comma-separated)
-        #[arg(long, value_delimiter = ',', default_value = "P27h-20,J560T09")]
+        #[arg(long, value_delimiter = ',', required = true)]
         except: Vec<String>,
         /// Milliseconds to hold in selective-off state before recovering
         #[arg(long, default_value_t = 600)]
@@ -155,6 +155,8 @@ enum DaemonAction {
     Start,
     Stop,
     Status,
+    /// Re-read config.toml after a manual edit
+    Reload,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -278,7 +280,7 @@ fn run(cli: Cli) -> Result<(), String> {
             print_monitors_table(&displays);
             Ok(())
         }
-        Commands::Status => match send_request(&IpcRequest::Status, 800) {
+        Commands::Status => match send_request_typed(&IpcRequest::Status, 800) {
             Ok(IpcResponse::Ok {
                 status: Some(st), ..
             }) => {
@@ -299,7 +301,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     println!("Disabled Selectively: {}", st.disabled_monitors.join(", "));
                 }
                 if !st.hotkey_warnings.is_empty() {
-                    println!("Hotkey Warnings     : {}", st.hotkey_warnings.join(" | "));
+                    println!("Warnings            : {}", st.hotkey_warnings.join(" | "));
                 }
                 if let Some(last) = st.last_recovery_summary {
                     println!("Last Recovery       : {last}");
@@ -308,6 +310,9 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(IpcResponse::Error { message }) => Err(message),
             Ok(_) => Err("Unexpected response from daemon".to_string()),
+            Err(err) if daemon_is_unresponsive(&err, is_daemon_mutex_active()) => {
+                Err(UNRESPONSIVE_DAEMON_HINT.to_string())
+            }
             Err(_) => {
                 println!("Daemon Status: stopped");
                 if let Ok(Some(snap)) = load_snapshot(&config::snapshot_path()) {
@@ -348,34 +353,48 @@ fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Commands::Daemon { action } => match action {
-            DaemonAction::Start => {
-                let already = send_request(&IpcRequest::Status, 250).is_ok();
-                if already {
+            DaemonAction::Start => match send_request_typed(&IpcRequest::Status, 250) {
+                Ok(_) => {
                     println!("monitor-toggled is already running.");
                     Ok(())
-                } else {
+                }
+                Err(err) if daemon_is_unresponsive(&err, is_daemon_mutex_active()) => {
+                    Err(UNRESPONSIVE_DAEMON_HINT.to_string())
+                }
+                Err(_) => {
                     start_daemon_process()?;
                     println!("monitor-toggled started.");
                     Ok(())
                 }
-            }
-            DaemonAction::Stop => match send_request(&IpcRequest::Shutdown, 800) {
+            },
+            DaemonAction::Stop => match send_request_typed(&IpcRequest::Shutdown, 800) {
                 Ok(resp) => print_simple_response(resp),
+                Err(err) if daemon_is_unresponsive(&err, is_daemon_mutex_active()) => {
+                    Err(UNRESPONSIVE_DAEMON_HINT.to_string())
+                }
                 Err(_) => {
                     println!("monitor-toggled is not running.");
                     Ok(())
                 }
             },
-            DaemonAction::Status => {
-                if let Ok(IpcResponse::Ok {
+            DaemonAction::Status => match send_request_typed(&IpcRequest::Status, 500) {
+                Ok(IpcResponse::Ok {
                     status: Some(st), ..
-                }) = send_request(&IpcRequest::Status, 500)
-                {
+                }) => {
                     println!("running (PID {}, phase={})", st.pid, st.state);
-                } else {
-                    println!("stopped");
+                    Ok(())
                 }
-                Ok(())
+                Err(err) if daemon_is_unresponsive(&err, is_daemon_mutex_active()) => {
+                    Err(UNRESPONSIVE_DAEMON_HINT.to_string())
+                }
+                _ => {
+                    println!("stopped");
+                    Ok(())
+                }
+            },
+            DaemonAction::Reload => {
+                let resp = send_request(&IpcRequest::ReloadConfig, 1500)?;
+                print_simple_response(resp)
             }
         },
         Commands::Autostart { action } => match action {
@@ -546,6 +565,12 @@ fn run_bench(except: Vec<String>, hold_ms: u64, dry_run: bool) -> Result<(), Str
     if keys.is_empty() {
         return Err("No active displays matched for selective-off".to_string());
     }
+    if keys.len() >= active.len() {
+        return Err(
+            "--except matched no active display, so the benchmark would turn every display off. Run `monitor-toggle monitors` and pass a connected display name."
+                .to_string(),
+        );
+    }
 
     if dry_run {
         let t_q = Instant::now();
@@ -683,6 +708,19 @@ fn ensure_daemon_running() -> Result<(), String> {
     launcher::ensure_daemon_running_with_options(false, false).map(|_| ())
 }
 
+const UNRESPONSIVE_DAEMON_HINT: &str =
+    "monitor-toggled is running but not responding. End monitor-toggled.exe in Task Manager, then start it again.";
+
+/// A timeout, or a missing pipe while the daemon's instance mutex is held, means the
+/// daemon exists but cannot answer; reporting it as "not running" would mislead.
+fn daemon_is_unresponsive(err: &IpcError, mutex_active: bool) -> bool {
+    match err {
+        IpcError::TimedOut(_) => true,
+        IpcError::NotRunning(_) => mutex_active,
+        IpcError::Protocol(_) => false,
+    }
+}
+
 fn start_daemon_process() -> Result<(), String> {
     launcher::ensure_daemon_running_with_options(false, false).map(|_| ())
 }
@@ -741,5 +779,22 @@ fn truncate(s: &str, max: usize) -> String {
         let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
         out.push('…');
         out
+    }
+}
+
+#[cfg(test)]
+mod daemon_state_tests {
+    use super::*;
+
+    #[test]
+    fn hung_daemon_is_not_reported_as_stopped() {
+        let timed_out = IpcError::TimedOut("t".into());
+        let missing = IpcError::NotRunning("n".into());
+        let protocol = IpcError::Protocol("p".into());
+        assert!(daemon_is_unresponsive(&timed_out, false));
+        assert!(daemon_is_unresponsive(&timed_out, true));
+        assert!(daemon_is_unresponsive(&missing, true));
+        assert!(!daemon_is_unresponsive(&missing, false));
+        assert!(!daemon_is_unresponsive(&protocol, true));
     }
 }

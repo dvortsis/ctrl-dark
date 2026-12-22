@@ -2,6 +2,8 @@
 name = "monitor-toggle"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.82"
+license = "MIT"
 description = "Ctrl + Dark — Turn off your monitors with a hotkey and recover displays reliably"
 
 [lib]
@@ -47,6 +49,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Registry",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

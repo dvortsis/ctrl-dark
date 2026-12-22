@@ -354,6 +354,11 @@ pub fn snapshot_path() -> PathBuf {
     data_dir().join("last-known-good.json")
 }
 
+/// One earlier generation of the saved layout, kept when the layout changes.
+pub fn previous_snapshot_path() -> PathBuf {
+    data_dir().join("last-known-good.prev.json")
+}
+
 pub fn log_path() -> PathBuf {
     data_dir().join("daemon.log")
 }

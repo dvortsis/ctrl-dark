@@ -42,13 +42,37 @@ fn main() {
         return;
     }
 
-    logging::init(config::log_path());
-    logging::info("Ctrl + Dark daemon (monitor-toggled) starting");
+    // Before any window exists: window restore and the tray icon work in real pixels.
+    let dpi_aware = monitor_toggle::win_util::enable_per_monitor_dpi_awareness();
 
+    logging::init(config::log_path());
+    logging::info(format!(
+        "Ctrl + Dark daemon (monitor-toggled) v{} starting",
+        env!("CARGO_PKG_VERSION")
+    ));
+    if !dpi_aware {
+        logging::warn(
+            "Per-monitor DPI awareness was refused; window restore may be imprecise on mixed-scaling displays",
+        );
+    }
+    // The release profile aborts on panic, so record the reason before the process dies.
+    std::panic::set_hook(Box::new(|info| {
+        logging::error(format!("Daemon panicked and will exit: {info}"));
+    }));
+
+    let mut config_warning = None;
     let cfg = match AppConfig::load_or_create_default() {
         Ok(c) => c,
         Err(e) => {
-            logging::error(format!("Config load error ({e}); using defaults"));
+            // Defaults are about to replace the user's file on the next save: keep a copy.
+            let kept = monitor_toggle::win_util::quarantine_file(&config::config_path(), "invalid");
+            let msg = format!(
+                "config.toml could not be loaded, so default settings are in use{}: {e}",
+                kept.map(|p| format!(" (your file was copied to {})", p.display()))
+                    .unwrap_or_default()
+            );
+            logging::error(&msg);
+            config_warning = Some(msg);
             AppConfig::default()
         }
     };
@@ -94,6 +118,13 @@ fn main() {
 
     let ctrl_arc = Arc::new(Mutex::new(Controller::new(hwnd as usize, cfg)));
     let _ = CONTROLLER.set(ctrl_arc.clone());
+
+    if let Some(msg) = config_warning {
+        if let Ok(mut ctrl) = ctrl_arc.lock() {
+            ctrl.show_tray_balloon("Ctrl + Dark — Config Error", &msg);
+            ctrl.config_warning = Some(msg);
+        }
+    }
 
     if std::env::args().any(|a| a.eq_ignore_ascii_case("--notify-tray")) {
         if let Ok(mut ctrl) = ctrl_arc.lock() {

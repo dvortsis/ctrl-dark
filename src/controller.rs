@@ -52,6 +52,7 @@ pub const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
 
 const WTS_SESSION_LOCK: usize = 0x7;
 const WTS_SESSION_UNLOCK: usize = 0x8;
+const PBT_APMSUSPEND: u32 = 0x0004;
 const NOTIFY_FOR_THIS_SESSION: u32 = 0;
 
 #[link(name = "user32")]
@@ -135,6 +136,8 @@ enum WorkerJob {
         lock_workstation: bool,
         session_locked: bool,
         allow_dpms_fallback_on_error5: bool,
+        /// True for automatic hot-plug re-enforcement, which must never blank the last screen.
+        auto_reenforce: bool,
     },
     ApplyFilteredSnapshot {
         filtered_snapshot: TopologySnapshot,
@@ -206,6 +209,8 @@ pub struct Controller {
     pub last_recovery_summary: Option<String>,
     pub last_lock_error: Option<String>,
     pub hotkey_warnings: Vec<String>,
+    /// Set when `config.toml` could not be loaded; surfaced with the hotkey warnings.
+    pub config_warning: Option<String>,
     registered_hotkeys: Vec<(i32, ParsedHotkey, TargetScope, HotkeyRuleAction, String)>,
     power_notify: HPOWERNOTIFY,
     input_guard: Option<InputGuardHandle>,
@@ -261,15 +266,28 @@ impl Controller {
             );
         }
 
-        let mut snapshot = load_snapshot(&config::snapshot_path()).unwrap_or(None);
+        if power_notify == 0 {
+            logging::warn(
+                "RegisterPowerSettingNotification failed; display wake detection unavailable",
+            );
+        }
+
+        let mut snapshot = match load_snapshot(&config::snapshot_path()) {
+            Ok(snap) => snap,
+            Err(e) => {
+                let kept = crate::win_util::quarantine_file(&config::snapshot_path(), "invalid");
+                logging::warn(format!(
+                    "Saved display snapshot could not be read ({e}); starting without it{}",
+                    kept.map(|p| format!(" (original kept as {})", p.display()))
+                        .unwrap_or_default()
+                ));
+                None
+            }
+        };
         let displays = query_displays(true).unwrap_or_default();
         if let Ok(live_snap) = capture_active_snapshot() {
-            let should_replace = match &snapshot {
-                None => true,
-                Some(prev) => live_snap.monitors.len() >= prev.monitors.len(),
-            };
-            if should_replace {
-                let _ = save_snapshot_atomic(&live_snap, &config::snapshot_path());
+            if should_replace_durable_snapshot(snapshot.as_ref(), &live_snap) {
+                persist_durable_snapshot(snapshot.as_ref(), &live_snap);
                 snapshot = Some(live_snap);
             }
         }
@@ -300,6 +318,7 @@ impl Controller {
             last_recovery_summary: None,
             last_lock_error: None,
             hotkey_warnings: Vec::new(),
+            config_warning: None,
             registered_hotkeys: Vec::new(),
             power_notify,
             input_guard: None,
@@ -486,8 +505,15 @@ impl Controller {
                 self.trigger_on();
                 return;
             }
-            (DaemonPhase::SelectiveOff, _) => {
+            (DaemonPhase::SelectiveOff | DaemonPhase::ActiveOn, _) => {
                 let live = query_displays(true).unwrap_or_default();
+                // A display switched off outside the app (Win+P, Display settings) leaves the
+                // phase at ActiveOn; treat that like SelectiveOff so toggling it restores it.
+                let has_inactive = live.iter().any(|d| d.available && !d.active);
+                if self.phase == DaemonPhase::ActiveOn && !has_inactive {
+                    self.trigger_off(scope, None, trigger_vk);
+                    return;
+                }
                 if is_scope_satisfied_in_selective_off(&live, &scope) {
                     self.trigger_on();
                     return;
@@ -624,12 +650,7 @@ impl Controller {
             | TargetScope::Profile { .. } => {
                 let all_connected = all_connected.unwrap_or_default();
 
-                let plan = plan_selective_off(
-                    &self.phase,
-                    &all_connected,
-                    &scope,
-                    self.snapshot.is_some(),
-                );
+                let plan = plan_selective_off(&all_connected, &scope);
 
                 if let SelectiveOffPlan::ApplyFilteredKeep(ref keep_keys) = plan {
                     let keep_displays: Vec<&DisplayInfo> = all_connected
@@ -717,6 +738,7 @@ impl Controller {
                             lock_workstation,
                             session_locked: false,
                             allow_dpms_fallback_on_error5: false,
+                            auto_reenforce: false,
                         });
                         self.update_tray_visual();
                     }
@@ -731,6 +753,9 @@ impl Controller {
                     }
                     SelectiveOffPlan::NoOp | SelectiveOffPlan::ApplyFilteredKeep(_) => {
                         logging::warn(format!("No active display matched scope {scope:?}"));
+                        self.notify_user(
+                            "Nothing to turn off: no active connected display matched that selection.",
+                        );
                     }
                 }
             }
@@ -770,10 +795,18 @@ impl Controller {
         } else {
             RecoveryLevel::Standard
         };
-        let rollback_snapshot = self
-            .snapshot
-            .clone()
-            .or_else(|| self.operation_rollback_snapshot.clone());
+        let available_keys: Vec<String> = query_displays(true)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|d| d.available)
+            .map(|d| d.stable_key)
+            .collect();
+        let rollback_snapshot = pick_recovery_snapshot(
+            self.snapshot.as_ref(),
+            self.operation_rollback_snapshot.as_ref(),
+            &available_keys,
+        )
+        .cloned();
         self.dispatch_worker(WorkerJob::Recover {
             level,
             config: self.config.clone(),
@@ -831,7 +864,17 @@ impl Controller {
                     self.show_tray_balloon("Ctrl + Dark — Workstation Lock Failed", &message);
                     if !selective_applied {
                         self.disarm_input_guard();
-                        self.phase = DaemonPhase::ActiveOn;
+                        let live = query_displays(true).unwrap_or_default();
+                        self.disabled_keys = live
+                            .iter()
+                            .filter(|d| d.available && !d.active)
+                            .map(|d| d.stable_key.clone())
+                            .collect();
+                        self.phase = if self.disabled_keys.is_empty() {
+                            DaemonPhase::ActiveOn
+                        } else {
+                            DaemonPhase::SelectiveOff
+                        };
                     } else if let Some(live) = live_displays {
                         self.disabled_keys = reconcile_disabled_keys(&self.disabled_keys, &live);
                         self.phase = if self.disabled_keys.is_empty() {
@@ -923,6 +966,17 @@ impl Controller {
                     } else if self.disabled_keys.is_empty() {
                         DaemonPhase::ActiveOn
                     } else {
+                        let names = describe_keys(&live, &self.disabled_keys);
+                        let note = format!(
+                            "{} connected display(s) are still off because they are not in the saved layout [{names}]. Turn them on in Windows Display settings, then Capture Snapshot.",
+                            self.disabled_keys.len()
+                        );
+                        logging::warn(&note);
+                        self.last_recovery_summary =
+                            Some(match self.last_recovery_summary.take() {
+                                Some(prev) => format!("{prev} {note}"),
+                                None => note,
+                            });
                         DaemonPhase::SelectiveOff
                     };
                     self.tray_displays = live;
@@ -934,13 +988,22 @@ impl Controller {
 
     pub fn on_power_broadcast(&mut self, wparam: WPARAM, lparam: LPARAM) {
         let evt = wparam as u32;
+        if evt == PBT_APMSUSPEND {
+            // The sign-in screen after resume cannot reach the input guard's hotkeys, so a
+            // hotkey-only sleep must not survive a system suspend.
+            self.stand_down_hotkey_only_sleep("system suspend");
+            return;
+        }
         if evt == PBT_APMRESUMEAUTOMATIC {
-            if self.config.recovery.recover_on_system_wake
-                && self.phase != DaemonPhase::LockedOff
-                && !self.session_locked
-            {
+            if should_recover_on_resume(
+                self.config.recovery.recover_on_system_wake,
+                &self.phase,
+                self.session_locked,
+            ) {
                 logging::info("System resume detected; verifying display recovery");
                 self.trigger_recover(false);
+            } else if self.phase == DaemonPhase::SelectiveOff {
+                logging::info("System resume detected; keeping selectively-off displays off");
             }
             return;
         }
@@ -963,7 +1026,10 @@ impl Controller {
                         .map(|t| t.elapsed())
                         .unwrap_or_default();
 
-                    if self.phase == DaemonPhase::LockedOff {
+                    if self.phase == DaemonPhase::LockedOff && self.session_locked {
+                        // Never fight the Windows sign-in screen: it cannot see our hotkeys.
+                        self.stand_down_hotkey_only_sleep("display wake on a locked session");
+                    } else if should_resleep_on_console_wake(&self.phase, self.session_locked) {
                         // Mouse bump or raw HID woke console display while locked off -> instant re-sleep.
                         let allow_pulse = self
                             .last_resleep_pulse
@@ -997,6 +1063,7 @@ impl Controller {
                 self.locked_hpd_reenforce_pending = false;
                 self.last_hpd_was_disconnect = false;
                 logging::info("Windows session locked");
+                self.stand_down_hotkey_only_sleep("session lock");
             }
             WTS_SESSION_UNLOCK => {
                 self.session_locked = false;
@@ -1048,6 +1115,7 @@ impl Controller {
                             lock_workstation: false,
                             session_locked: false,
                             allow_dpms_fallback_on_error5: false,
+                            auto_reenforce: true,
                         });
                     } else if other_active == 0 {
                         self.disabled_keys = live
@@ -1076,14 +1144,10 @@ impl Controller {
         let prev = std::mem::replace(&mut self.tray_displays, live.clone());
 
         if self.phase == DaemonPhase::ActiveOn {
-            if !self.session_locked {
+            if should_auto_capture_snapshot(self.session_locked, self.last_console_display_state) {
                 if let Ok(live_snap) = capture_active_snapshot() {
-                    let should_update = match &self.snapshot {
-                        None => true,
-                        Some(prev_snap) => live_snap.monitors.len() >= prev_snap.monitors.len(),
-                    };
-                    if should_update {
-                        let _ = save_snapshot_atomic(&live_snap, &config::snapshot_path());
+                    if should_replace_durable_snapshot(self.snapshot.as_ref(), &live_snap) {
+                        persist_durable_snapshot(self.snapshot.as_ref(), &live_snap);
                         self.snapshot = Some(live_snap);
                     }
                 }
@@ -1169,6 +1233,7 @@ impl Controller {
                         session_locked: self.session_locked,
                         allow_dpms_fallback_on_error5: self.session_locked
                             && self.last_hpd_was_disconnect,
+                        auto_reenforce: true,
                     });
                 }
                 SelectiveChangeAction::SyncDisabledKeys(next_disabled) => {
@@ -1207,14 +1272,48 @@ impl Controller {
     }
 
     pub fn capture_healthy_state(&mut self) -> Result<usize, String> {
-        if self.phase != DaemonPhase::ActiveOn {
-            return Err(
-                "Wake all displays and wait for recovery before replacing the recovery snapshot"
-                    .into(),
-            );
-        }
+        let recovering_from_failure = self.phase == DaemonPhase::RecoveryFailed;
+        let any_inactive = if recovering_from_failure {
+            query_displays(true)?
+                .iter()
+                .any(|d| d.available && !d.active)
+        } else {
+            false
+        };
+        can_capture_snapshot(&self.phase, any_inactive)?;
         let _op_guard = DisplayOpGuard::try_acquire(2000)?;
-        self.capture_healthy_state_inner()
+        let count = self.capture_healthy_state_inner()?;
+        if recovering_from_failure {
+            // The user accepted the current layout as the new baseline.
+            logging::info("Snapshot captured after a failed recovery; accepting current layout");
+            self.disabled_keys.clear();
+            self.phase = DaemonPhase::ActiveOn;
+            self.last_recovery_summary = Some(format!(
+                "Accepted the current layout ({count} display(s)) as the new snapshot."
+            ));
+            self.update_tray_visual();
+        }
+        Ok(count)
+    }
+
+    /// Leaves hotkey-only sleep for ordinary sleep so the Windows sign-in screen stays usable.
+    fn stand_down_hotkey_only_sleep(&mut self, reason: &str) {
+        if self.phase != DaemonPhase::LockedOff {
+            return;
+        }
+        logging::info(format!(
+            "Hotkey-only sleep stood down on {reason}; any input now wakes the displays"
+        ));
+        self.disarm_input_guard();
+        self.phase = phase_after_session_lock(&self.phase);
+        self.update_tray_visual();
+    }
+
+    /// Logs a refused or ignored request and makes it visible in the panel and tray.
+    fn notify_user(&mut self, msg: &str) {
+        logging::warn(msg);
+        self.last_recovery_summary = Some(format!("Error: {msg}"));
+        self.show_tray_balloon("Ctrl + Dark", msg);
     }
 
     fn capture_healthy_state_inner(&mut self) -> Result<usize, String> {
@@ -1222,6 +1321,7 @@ impl Controller {
         self.saved_windows = capture_windows(&live_displays);
         let snap = capture_active_snapshot()?;
         let count = snap.monitors.len();
+        keep_previous_snapshot_generation(self.snapshot.as_ref(), &snap);
         save_snapshot_atomic(&snap, &config::snapshot_path())?;
         self.operation_rollback_snapshot = Some(snap.clone());
         self.snapshot = Some(snap);
@@ -1235,6 +1335,7 @@ impl Controller {
         self.saved_windows = capture_windows(&live_displays);
         self.operation_rollback_snapshot = Some(live_snap.clone());
         if should_replace_durable_snapshot(self.snapshot.as_ref(), &live_snap) {
+            keep_previous_snapshot_generation(self.snapshot.as_ref(), &live_snap);
             save_snapshot_atomic(&live_snap, &config::snapshot_path())?;
             self.snapshot = Some(live_snap);
         }
@@ -1254,6 +1355,7 @@ impl Controller {
             crate::tray::MENU_TOGGLE_EXTERNALS => {
                 self.trigger_toggle(TargetScope::ExternalsOnly, None);
             }
+            crate::tray::MENU_WAKE_ALL => self.trigger_on(),
             crate::tray::MENU_FORCE_RECOVER => self.trigger_recover(true),
             crate::tray::MENU_TOGGLE_WAKE_MODE => {
                 self.config.wake_mode = match self.config.wake_mode {
@@ -1299,7 +1401,7 @@ impl Controller {
             }
             crate::tray::MENU_SNAPSHOT_NOW => {
                 if let Err(e) = self.capture_healthy_state() {
-                    logging::warn(format!("Tray snapshot ignored: {e}"));
+                    self.notify_user(&format!("Snapshot not saved: {e}"));
                 }
             }
             crate::tray::MENU_OPEN_CONFIG => {
@@ -1353,10 +1455,18 @@ impl Controller {
         match AppConfig::load_or_create_default() {
             Ok(new_cfg) => {
                 self.config = new_cfg;
+                self.config_warning = None;
                 self.register_all_hotkeys();
                 self.update_tray_visual();
             }
-            Err(e) => logging::error(format!("Reload config failed: {e}")),
+            Err(e) => {
+                let msg = format!(
+                    "config.toml was not reloaded and the previous settings stay in effect: {e}"
+                );
+                logging::error(&msg);
+                self.config_warning = Some(msg.clone());
+                self.show_tray_balloon("Ctrl + Dark — Config Error", &msg);
+            }
         }
     }
 
@@ -1378,7 +1488,9 @@ impl Controller {
                 DeferredUiAction::Recover(hard) => self.trigger_recover(hard),
                 DeferredUiAction::SetWakeMode(mode) => {
                     self.config.wake_mode = mode;
-                    let _ = self.config.save();
+                    if let Err(e) = self.config.save() {
+                        logging::warn(format!("Failed saving wake mode: {e}"));
+                    }
                     self.update_tray_visual();
                 }
                 DeferredUiAction::SetTheme(theme) => {
@@ -1439,6 +1551,7 @@ impl Controller {
         new_cfg.save()?;
         // Keep runtime and disk consistent even if the independent autostart update fails.
         self.config = new_cfg;
+        self.config_warning = None;
         self.register_all_hotkeys();
         self.update_tray_visual();
         if let Some(enable) = want_autostart {
@@ -1499,7 +1612,12 @@ impl Controller {
             active_monitors: active_count,
             total_available_monitors: avail_count,
             disabled_monitors: self.disabled_keys.clone(),
-            hotkey_warnings: self.hotkey_warnings.clone(),
+            hotkey_warnings: self
+                .config_warning
+                .iter()
+                .chain(self.hotkey_warnings.iter())
+                .cloned()
+                .collect(),
             last_recovery_summary: self.last_recovery_summary.clone(),
             last_lock_error: self.last_lock_error.clone(),
             ui_url: if mint_launch {
@@ -1756,12 +1874,109 @@ fn should_replace_durable_snapshot(
     }
 }
 
-fn plan_selective_off(
-    phase: &DaemonPhase,
-    all_connected: &[DisplayInfo],
-    scope: &TargetScope,
-    has_snapshot: bool,
-) -> SelectiveOffPlan {
+/// Picks the snapshot a wake should restore. The durable (dock) layout wins whenever it
+/// knows every connected display; otherwise the baseline captured just before the last
+/// operation is used if it does, so a display missing from the dock layout is not left off.
+fn pick_recovery_snapshot<'a>(
+    durable: Option<&'a TopologySnapshot>,
+    operation: Option<&'a TopologySnapshot>,
+    available_keys: &[String],
+) -> Option<&'a TopologySnapshot> {
+    let covers = |snap: &TopologySnapshot| {
+        available_keys.iter().all(|key| {
+            snap.monitors
+                .iter()
+                .any(|m| m.stable_key.eq_ignore_ascii_case(key))
+        })
+    };
+    match (durable, operation) {
+        (Some(d), Some(op)) if !covers(d) && covers(op) => Some(op),
+        (Some(d), _) => Some(d),
+        (None, op) => op,
+    }
+}
+
+/// Keeps one earlier generation of the saved layout whenever the layout itself changes.
+fn keep_previous_snapshot_generation(prev: Option<&TopologySnapshot>, next: &TopologySnapshot) {
+    if prev.is_some_and(|p| p.monitors != next.monitors) {
+        let path = config::snapshot_path();
+        if path.exists() {
+            if let Err(e) = std::fs::copy(&path, config::previous_snapshot_path()) {
+                logging::warn(format!("Could not keep the previous snapshot: {e}"));
+            }
+        }
+    }
+}
+
+fn persist_durable_snapshot(prev: Option<&TopologySnapshot>, next: &TopologySnapshot) {
+    keep_previous_snapshot_generation(prev, next);
+    if let Err(e) = save_snapshot_atomic(next, &config::snapshot_path()) {
+        logging::warn(format!("Could not save the display snapshot: {e}"));
+    }
+}
+
+/// Automatic capture only runs on a visible, unlocked desktop; a powered-down console or
+/// the sign-in screen can present a transient layout.
+fn should_auto_capture_snapshot(session_locked: bool, console_display_state: u32) -> bool {
+    !session_locked && console_display_state != 0
+}
+
+fn can_capture_snapshot(phase: &DaemonPhase, any_available_inactive: bool) -> Result<(), String> {
+    match phase {
+        DaemonPhase::ActiveOn => Ok(()),
+        DaemonPhase::RecoveryFailed if !any_available_inactive => Ok(()),
+        DaemonPhase::RecoveryFailed => Err(
+            "Some connected displays are still off. Turn them on in Windows Display settings, then capture the snapshot"
+                .into(),
+        ),
+        _ => Err(
+            "Wake all displays and wait for recovery before replacing the recovery snapshot"
+                .into(),
+        ),
+    }
+}
+
+/// A Windows lock or suspend ends hotkey-only sleep: the sign-in screen needs normal wake.
+fn phase_after_session_lock(phase: &DaemonPhase) -> DaemonPhase {
+    match phase {
+        DaemonPhase::LockedOff => DaemonPhase::SleepingNormal,
+        other => other.clone(),
+    }
+}
+
+fn should_resleep_on_console_wake(phase: &DaemonPhase, session_locked: bool) -> bool {
+    *phase == DaemonPhase::LockedOff && !session_locked
+}
+
+/// Resume runs recovery only when no monitor is off on purpose. In `SelectiveOff` the
+/// display-change handler re-disables anything Windows switched back on, as for a hot-plug.
+fn should_recover_on_resume(enabled: bool, phase: &DaemonPhase, session_locked: bool) -> bool {
+    enabled
+        && !matches!(phase, DaemonPhase::LockedOff | DaemonPhase::SelectiveOff)
+        && !session_locked
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WouldDisableAllAction {
+    /// Locked session: DPMS sleep once until unlock.
+    LockedDpmsFallback,
+    /// Automatic hot-plug re-enforcement: leave the last screen on.
+    KeepLastScreenOn,
+    /// The user asked for it: fall through to a full sleep.
+    FullSleep,
+}
+
+fn would_disable_all_action(session_locked: bool, auto_reenforce: bool) -> WouldDisableAllAction {
+    if session_locked {
+        WouldDisableAllAction::LockedDpmsFallback
+    } else if auto_reenforce {
+        WouldDisableAllAction::KeepLastScreenOn
+    } else {
+        WouldDisableAllAction::FullSleep
+    }
+}
+
+fn plan_selective_off(all_connected: &[DisplayInfo], scope: &TargetScope) -> SelectiveOffPlan {
     let off_keys = resolve_scope_keys(all_connected, scope);
     if !all_connected.is_empty() && off_keys.len() >= all_connected.len() {
         if scope.is_explicit_keep_layout() {
@@ -1781,11 +1996,9 @@ fn plan_selective_off(
     if scope.is_explicit_keep_layout() && keep_displays.is_empty() && !all_connected.is_empty() {
         return SelectiveOffPlan::UnmatchedKeep(off_keys);
     }
-    if scope.is_explicit_keep_layout()
-        && *phase == DaemonPhase::SelectiveOff
-        && has_snapshot
-        && keep_displays.iter().any(|d| !d.active)
-    {
+    // A keep layout with an inactive keep display must switch that display on, whatever
+    // the daemon phase; it must never fall through to sleeping every screen.
+    if scope.is_explicit_keep_layout() && keep_displays.iter().any(|d| !d.active) {
         return SelectiveOffPlan::ApplyFilteredKeep(
             keep_displays.iter().map(|d| d.stable_key.clone()).collect(),
         );
@@ -2176,6 +2389,7 @@ fn worker_loop(
                 lock_workstation,
                 session_locked,
                 allow_dpms_fallback_on_error5,
+                auto_reenforce,
             } => {
                 let t = Instant::now();
                 let t_guard = Instant::now();
@@ -2203,17 +2417,26 @@ fn worker_loop(
                         Ok(DeactivateOutcome {
                             result: DeactivateResult::WouldDisableAll,
                             ..
-                        }) => {
-                            if session_locked {
+                        }) => match would_disable_all_action(session_locked, auto_reenforce) {
+                            WouldDisableAllAction::LockedDpmsFallback => {
                                 logging::info(format!(
                                     "Locked-session HPD left no other active display; putting displays into DPMS sleep once until unlock [guard={guard_ms}ms; {target_names}]"
                                 ));
                                 send_monitors_off_power(Some(hwnd_raw));
                                 WorkerResult::SelectiveLockedDpmsFallback
-                            } else {
+                            }
+                            WouldDisableAllAction::KeepLastScreenOn => {
+                                logging::info(format!(
+                                    "Hot-plug re-disable would turn off the last active display; leaving it on [guard={guard_ms}ms; {target_names}]"
+                                ));
+                                WorkerResult::SelectiveApplied {
+                                    live_displays: query_displays(true).unwrap_or_default(),
+                                }
+                            }
+                            WouldDisableAllAction::FullSleep => {
                                 WorkerResult::SelectiveNeedsFullSleep
                             }
-                        }
+                        },
                         Ok(DeactivateOutcome {
                             result: DeactivateResult::Deactivated(n),
                             timings,
@@ -2502,20 +2725,13 @@ mod tests {
         ];
 
         assert_eq!(
-            plan_selective_off(
-                &DaemonPhase::SelectiveOff,
-                &displays,
-                &TargetScope::Monitor("display#aus1641#3".into()),
-                true,
-            ),
+            plan_selective_off(&displays, &TargetScope::Monitor("display#aus1641#3".into()),),
             SelectiveOffPlan::DeactivateActive(vec!["display#aus1641#3".into()])
         );
         assert_eq!(
             plan_selective_off(
-                &DaemonPhase::SelectiveOff,
                 &displays,
                 &TargetScope::Monitors(vec!["ASUS MB16AC".into(), "P27h-20".into()]),
-                true,
             ),
             SelectiveOffPlan::DeactivateActive(vec![
                 "display#len61e9#2".into(),
@@ -2524,23 +2740,16 @@ mod tests {
         );
         assert_eq!(
             plan_selective_off(
-                &DaemonPhase::SelectiveOff,
                 &displays,
                 &TargetScope::Profile {
                     include: Vec::new(),
                     exclude: vec!["display#aus1641#3".into()],
                 },
-                true,
             ),
             SelectiveOffPlan::DeactivateActive(vec!["display#aus1641#3".into()])
         );
         assert_eq!(
-            plan_selective_off(
-                &DaemonPhase::SelectiveOff,
-                &displays,
-                &TargetScope::Monitor("display#len8aa5#4".into()),
-                true,
-            ),
+            plan_selective_off(&displays, &TargetScope::Monitor("display#len8aa5#4".into()),),
             SelectiveOffPlan::NoOp
         );
     }
@@ -2558,12 +2767,7 @@ mod tests {
             ),
         ];
         assert_eq!(
-            plan_selective_off(
-                &DaemonPhase::SelectiveOff,
-                &all_externals_remaining,
-                &TargetScope::ExternalsOnly,
-                true,
-            ),
+            plan_selective_off(&all_externals_remaining, &TargetScope::ExternalsOnly,),
             SelectiveOffPlan::SleepAll
         );
 
@@ -2585,10 +2789,8 @@ mod tests {
         ];
         assert_eq!(
             plan_selective_off(
-                &DaemonPhase::SelectiveOff,
                 &one_remaining,
                 &TargetScope::Monitor("display#boe2775#1".into()),
-                true,
             ),
             SelectiveOffPlan::SleepAll
         );
@@ -2614,13 +2816,11 @@ mod tests {
         ];
         assert_eq!(
             plan_selective_off(
-                &DaemonPhase::SelectiveOff,
                 &displays,
                 &TargetScope::Profile {
                     include: vec!["P27h-20".into(), "J560T09".into()],
                     exclude: Vec::new(),
                 },
-                true,
             ),
             SelectiveOffPlan::ApplyFilteredKeep(vec![
                 "display#boe2775#1".into(),
@@ -2629,10 +2829,8 @@ mod tests {
         );
         assert_eq!(
             plan_selective_off(
-                &DaemonPhase::SelectiveOff,
                 &displays,
                 &TargetScope::Except(vec!["P27h-20".into(), "J560T09".into()]),
-                true,
             ),
             SelectiveOffPlan::ApplyFilteredKeep(vec![
                 "display#boe2775#1".into(),
@@ -2994,7 +3192,7 @@ mod tests {
             exclude: Vec::new(),
         };
         assert!(matches!(
-            plan_selective_off(&DaemonPhase::ActiveOn, &connected, &profile, true),
+            plan_selective_off(&connected, &profile),
             SelectiveOffPlan::UnmatchedKeep(_)
         ));
     }
@@ -3012,7 +3210,7 @@ mod tests {
         };
         assert!(!is_scope_satisfied_in_selective_off(&displays, &scope));
         assert!(matches!(
-            plan_selective_off(&DaemonPhase::SelectiveOff, &displays, &scope, true),
+            plan_selective_off(&displays, &scope),
             SelectiveOffPlan::ApplyFilteredKeep(_)
         ));
     }
@@ -3100,5 +3298,213 @@ mod tests {
             &[j560_on, p27_on, internal_on],
             &disabled,
         ));
+    }
+}
+
+#[cfg(test)]
+mod safety_invariant_tests {
+    use super::*;
+    use crate::display::snapshot::SavedMonitorMode;
+    use crate::display::DisplayRole;
+
+    fn disp(key: &str, active: bool) -> DisplayInfo {
+        DisplayInfo {
+            friendly_name: key.into(),
+            stable_key: key.into(),
+            gdi_name: String::new(),
+            adapter_path: String::new(),
+            edid_code: String::new(),
+            role: DisplayRole::External,
+            active,
+            available: true,
+            is_primary: false,
+            position: (0, 0),
+            resolution: (0, 0),
+            refresh_hz: 0.0,
+            rotation: 1,
+        }
+    }
+
+    fn snap(keys: &[&str]) -> TopologySnapshot {
+        TopologySnapshot {
+            captured_at_unix_ms: 1,
+            monitors: keys
+                .iter()
+                .map(|key| SavedMonitorMode {
+                    stable_key: (*key).into(),
+                    friendly_name: (*key).into(),
+                    role: DisplayRole::External,
+                    edid_mfg: 0,
+                    edid_product: 0,
+                    preferred_source_id: 0,
+                    source_group: None,
+                    position_x: 0,
+                    position_y: 0,
+                    width: 1920,
+                    height: 1080,
+                    pixel_format: 3,
+                    rotation: 1,
+                    scaling: 1,
+                    refresh_num: 60000,
+                    refresh_den: 1000,
+                    scanline_ordering: 1,
+                    target_video_signal: None,
+                })
+                .collect(),
+        }
+    }
+
+    fn keys(list: &[&str]) -> Vec<String> {
+        list.iter().map(|k| (*k).to_string()).collect()
+    }
+
+    #[test]
+    fn recovery_prefers_the_durable_layout_when_it_knows_every_connected_display() {
+        let durable = snap(&["a", "b", "c"]);
+        let operation = snap(&["a", "e"]);
+        let picked = |available: &[&str]| {
+            pick_recovery_snapshot(Some(&durable), Some(&operation), &keys(available))
+                .map(|s| s.monitors.len())
+        };
+        assert_eq!(picked(&["a", "b", "c"]), Some(3));
+        assert_eq!(picked(&["A", "B"]), Some(3));
+        // Neither snapshot knows display "z": keep the durable layout.
+        assert_eq!(picked(&["a", "z"]), Some(3));
+        // A failed display query yields no keys and must not change the choice.
+        assert_eq!(picked(&[]), Some(3));
+    }
+
+    #[test]
+    fn recovery_uses_the_pre_action_baseline_for_a_display_missing_from_the_dock_layout() {
+        let durable = snap(&["a", "b", "c"]);
+        let operation = snap(&["a", "e"]);
+        let picked =
+            pick_recovery_snapshot(Some(&durable), Some(&operation), &keys(&["a", "e"])).unwrap();
+        assert_eq!(picked.monitors.len(), 2);
+        assert!(pick_recovery_snapshot(None, Some(&operation), &keys(&["a"])).is_some());
+        assert!(pick_recovery_snapshot(None, None, &keys(&["a"])).is_none());
+    }
+
+    #[test]
+    fn session_lock_ends_hotkey_only_sleep_and_never_resleeps_the_sign_in_screen() {
+        assert_eq!(
+            phase_after_session_lock(&DaemonPhase::LockedOff),
+            DaemonPhase::SleepingNormal
+        );
+        for phase in [
+            DaemonPhase::ActiveOn,
+            DaemonPhase::SleepingNormal,
+            DaemonPhase::SelectiveOff,
+            DaemonPhase::Recovering,
+            DaemonPhase::RecoveryFailed,
+        ] {
+            assert_eq!(phase_after_session_lock(&phase), phase);
+            assert!(!should_resleep_on_console_wake(&phase, false));
+        }
+        assert!(should_resleep_on_console_wake(
+            &DaemonPhase::LockedOff,
+            false
+        ));
+        assert!(!should_resleep_on_console_wake(
+            &DaemonPhase::LockedOff,
+            true
+        ));
+    }
+
+    #[test]
+    fn resume_recovery_respects_setting_lock_and_hotkey_only_sleep() {
+        assert!(should_recover_on_resume(
+            true,
+            &DaemonPhase::ActiveOn,
+            false
+        ));
+        assert!(should_recover_on_resume(
+            true,
+            &DaemonPhase::SleepingNormal,
+            false
+        ));
+        assert!(!should_recover_on_resume(
+            false,
+            &DaemonPhase::ActiveOn,
+            false
+        ));
+        assert!(!should_recover_on_resume(
+            true,
+            &DaemonPhase::ActiveOn,
+            true
+        ));
+        assert!(!should_recover_on_resume(
+            true,
+            &DaemonPhase::LockedOff,
+            false
+        ));
+        // Monitors the user turned off stay off across a resume.
+        assert!(!should_recover_on_resume(
+            true,
+            &DaemonPhase::SelectiveOff,
+            false
+        ));
+    }
+
+    #[test]
+    fn automatic_re_disable_never_blanks_the_last_screen() {
+        assert_eq!(
+            would_disable_all_action(false, true),
+            WouldDisableAllAction::KeepLastScreenOn
+        );
+        assert_eq!(
+            would_disable_all_action(false, false),
+            WouldDisableAllAction::FullSleep
+        );
+        assert_eq!(
+            would_disable_all_action(true, true),
+            WouldDisableAllAction::LockedDpmsFallback
+        );
+        assert_eq!(
+            would_disable_all_action(true, false),
+            WouldDisableAllAction::LockedDpmsFallback
+        );
+    }
+
+    #[test]
+    fn keep_layout_with_an_inactive_keep_display_switches_it_on_instead_of_sleeping_all() {
+        // "b" was switched off outside the app, so the daemon phase is still ActiveOn.
+        let displays = vec![disp("a", true), disp("b", false)];
+        let scope = TargetScope::Profile {
+            include: vec!["b".into()],
+            exclude: Vec::new(),
+        };
+        assert_eq!(
+            plan_selective_off(&displays, &scope),
+            SelectiveOffPlan::ApplyFilteredKeep(vec!["b".into()])
+        );
+        // A plain exclude of the only active display still means full sleep.
+        assert_eq!(
+            plan_selective_off(&displays, &TargetScope::Monitor("a".into())),
+            SelectiveOffPlan::SleepAll
+        );
+    }
+
+    #[test]
+    fn snapshot_capture_is_allowed_after_failed_recovery_only_with_every_display_on() {
+        assert!(can_capture_snapshot(&DaemonPhase::ActiveOn, false).is_ok());
+        assert!(can_capture_snapshot(&DaemonPhase::RecoveryFailed, false).is_ok());
+        assert!(can_capture_snapshot(&DaemonPhase::RecoveryFailed, true).is_err());
+        for phase in [
+            DaemonPhase::SelectiveOff,
+            DaemonPhase::SleepingNormal,
+            DaemonPhase::LockedOff,
+            DaemonPhase::Recovering,
+        ] {
+            assert!(can_capture_snapshot(&phase, false).is_err());
+        }
+    }
+
+    #[test]
+    fn automatic_snapshot_capture_needs_a_visible_unlocked_desktop() {
+        assert!(should_auto_capture_snapshot(false, 1));
+        assert!(should_auto_capture_snapshot(false, 2));
+        assert!(!should_auto_capture_snapshot(false, 0));
+        assert!(!should_auto_capture_snapshot(true, 1));
     }
 }
