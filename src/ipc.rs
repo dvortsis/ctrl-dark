@@ -421,6 +421,10 @@ pub enum IpcRequest {
     Recover {
         hard: bool,
     },
+    /// Refreshes the one display matching `selector`.
+    Refresh {
+        selector: String,
+    },
     Status,
     ListMonitors,
     SnapshotNow,

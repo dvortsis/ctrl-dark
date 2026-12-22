@@ -12,6 +12,7 @@ use monitor_toggle::display::ccd::{
     DeactivateResult,
 };
 use monitor_toggle::display::recovery::{run_recovery, RecoveryLevel, WakeContext};
+use monitor_toggle::display::refresh::{find_refresh_target, run_refresh};
 use monitor_toggle::display::snapshot::{
     capture_active_snapshot, load_snapshot, plan_restore, save_snapshot_atomic,
 };
@@ -62,6 +63,14 @@ enum Commands {
         #[arg(long)]
         hard: bool,
         /// Bypass daemon and run recovery directly in this process
+        #[arg(long)]
+        standalone: bool,
+    },
+    /// Refresh one display that is stuck, shown as off, or at the wrong resolution
+    Refresh {
+        /// Display number, name, EDID code, or stable key from `monitor-toggle monitors`
+        display: String,
+        /// Bypass daemon and run the refresh directly in this process
         #[arg(long)]
         standalone: bool,
     },
@@ -267,6 +276,40 @@ fn run(cli: Cli) -> Result<(), String> {
                 None,
                 WakeContext::default(),
             )?;
+            println!("{}", report.summary);
+            Ok(())
+        }
+        Commands::Refresh {
+            display,
+            standalone,
+        } => {
+            if !standalone {
+                let request = IpcRequest::Refresh {
+                    selector: display.clone(),
+                };
+                match send_request_typed(&request, 1500) {
+                    Ok(resp) => {
+                        print_simple_response(resp)?;
+                        println!("Run `monitor-toggle status` for the result.");
+                        return Ok(());
+                    }
+                    Err(IpcError::NotRunning(_)) if !is_daemon_mutex_active() => {}
+                    Err(err) => {
+                        return Err(format!(
+                            "Daemon refresh status is unknown ({err}). Stop the daemon or pass --standalone to force direct execution."
+                        ));
+                    }
+                }
+            }
+            let _op_guard = if standalone {
+                DisplayOpGuard::try_acquire(2000)?
+            } else {
+                ensure_standalone_safe("refresh")?
+            };
+            let cfg = AppConfig::load_or_create_default()?;
+            let snap = load_snapshot(&config::snapshot_path())?;
+            let target = find_refresh_target(&query_displays(true)?, snap.as_ref(), &display)?;
+            let report = run_refresh(&target, &cfg, snap.as_ref(), &[])?;
             println!("{}", report.summary);
             Ok(())
         }

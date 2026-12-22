@@ -727,6 +727,22 @@
         runAction({ action: 'toggle_monitor', stable_key: m.stable_key })
       );
 
+      // Available for a disconnected display too: refreshing makes Windows look for it again.
+      const refreshBtn = document.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.className = 'btn btn-xs btn-outlined';
+      refreshBtn.textContent = 'Refresh';
+      refreshBtn.setAttribute('aria-label', `Refresh ${m.friendly_name}`);
+      refreshBtn.title = sleeping
+        ? 'Wake all displays first'
+        : 'Fix this display if it is stuck, shown as off, or at the wrong resolution. Other displays stay as they are.';
+      refreshBtn.dataset.offline = String(sleeping);
+      refreshBtn.dataset.focusKey = `refresh:${m.stable_key}`;
+      refreshBtn.disabled = sleeping;
+      refreshBtn.addEventListener('click', () =>
+        runAction({ action: 'refresh_monitor', stable_key: m.stable_key })
+      );
+
       top.append(left, toggleBtn);
 
       const badges = document.createElement('div');
@@ -750,7 +766,10 @@
         badges.append(edid);
       }
 
-      card.append(top, badges);
+      const foot = document.createElement('div');
+      foot.className = 'monitor-card-foot';
+      foot.append(badges, refreshBtn);
+      card.append(top, foot);
       grid.append(card);
     }
   }

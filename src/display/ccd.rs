@@ -9,11 +9,12 @@ use windows_sys::Win32::Devices::Display::{
     DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig, SetDisplayConfig,
     DISPLAYCONFIG_ADAPTER_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME,
     DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
-    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
     DISPLAYCONFIG_MODE_INFO_TYPE_TARGET, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL,
     DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME,
-    QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS, SDC_ALLOW_CHANGES, SDC_APPLY, SDC_FORCE_MODE_ENUMERATION,
-    SDC_USE_SUPPLIED_DISPLAY_CONFIG,
+    DISPLAYCONFIG_TARGET_PREFERRED_MODE, QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS, SDC_ALLOW_CHANGES,
+    SDC_APPLY, SDC_FORCE_MODE_ENUMERATION, SDC_USE_SUPPLIED_DISPLAY_CONFIG,
 };
 use windows_sys::Win32::Devices::Display::{
     DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED,
@@ -25,6 +26,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     ChangeDisplaySettingsExW, EnumDisplaySettingsExW, CDS_RESET, DEVMODEW, ENUM_CURRENT_SETTINGS,
 };
 
+use crate::display::snapshot::SavedVideoSignalInfo;
 use crate::display::{DisplayInfo, DisplayRole};
 use crate::win_util::{
     decode_edid_manufacturer, extract_edid_token, from_wide_slice, normalize_stable_monitor_key,
@@ -178,6 +180,30 @@ pub fn query_target_metadata(
         edid_code,
         stable_key,
     }
+}
+
+/// The mode a monitor reports as its own best, in unrotated panel terms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreferredMode {
+    pub width: u32,
+    pub height: u32,
+    pub signal: SavedVideoSignalInfo,
+}
+
+pub fn query_preferred_mode(adapter_id: LUID, target_id: u32) -> Option<PreferredMode> {
+    let mut pkt: DISPLAYCONFIG_TARGET_PREFERRED_MODE = unsafe { zeroed() };
+    pkt.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
+        r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE,
+        size: size_of::<DISPLAYCONFIG_TARGET_PREFERRED_MODE>() as u32,
+        adapterId: adapter_id,
+        id: target_id,
+    };
+    let rc = unsafe { DisplayConfigGetDeviceInfo(&mut pkt.header) };
+    (rc == 0 && pkt.width > 0 && pkt.height > 0).then(|| PreferredMode {
+        width: pkt.width,
+        height: pkt.height,
+        signal: SavedVideoSignalInfo::from_win32(&pkt.targetMode.targetVideoSignalInfo),
+    })
 }
 
 pub fn query_source_gdi_name(adapter_id: LUID, source_id: u32) -> String {

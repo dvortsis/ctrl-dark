@@ -1108,6 +1108,12 @@ fn handle_action(ctrl_arc: &Arc<Mutex<Controller>>, body: &[u8]) -> Result<Actio
             ));
             "Display toggle queued".to_string()
         }
+        "refresh_monitor" => {
+            let key = payload
+                .stable_key
+                .ok_or_else(|| "Missing monitor stable_key".to_string())?;
+            crate::controller::queue_refresh(ctrl_arc, &key)?
+        }
         "toggle_all" => {
             let mut ctrl = ctrl_arc.lock().expect("controller lock");
             if ctrl.phase == DaemonPhase::Recovering {

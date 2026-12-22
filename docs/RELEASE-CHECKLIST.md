@@ -32,3 +32,7 @@ Automated tests cannot power-cycle monitors, lock the session or unplug a dock. 
 | 20 | Turn one external off from the panel, put the PC to sleep, resume and sign in | That monitor is still off; the others are on with the same layout; the log says `keeping selectively-off displays off` | | |
 | 21 | Set two monitors to different scaling (for example 100% and 150%), place a window on each, press `Ctrl+Alt+M` twice | Each window returns to the same monitor and rectangle; the tray icon is sharp; no DPI warning in the log | | |
 | 22 | Run `monitor-toggle.exe monitors`, then `toggle 2` twice, then `monitors` again | The same monitor goes off and comes back; the numbering is identical in both listings and in the tray menu | | |
+| 23 | Select **Refresh** on one external that is working, with a window open on it | Only that monitor goes dark briefly and returns; the others do not blink; the window is back in place | | |
+| 24 | Set one external to 1024x768 in Windows Display settings, then select **Refresh** on its card | The monitor returns to its previous resolution and the arrangement of the others is unchanged | | |
+| 25 | Turn two externals off from the panel, then select **Refresh** on one | That one comes on; the other stays off | | |
+| 26 | Unplug an external, select **Refresh** on its **Offline** card, plug it back in and refresh again | The first attempt says Windows does not detect it; the second brings it back at the right resolution | | |

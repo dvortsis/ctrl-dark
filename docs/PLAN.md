@@ -72,4 +72,4 @@ Needs steps 1 and 2 and the licence decision.
 
 ## Not planned
 
-Recorded so they are not rediscovered: splitting `controller.rs`, replacing the hand-written HTTP server or pipe protocol, a daemon-side preview timer, per-display turn-on, idle or scheduled triggers, a reserved-shortcut list, and the optional clean-ups in F-035. None has a demonstrated benefit yet.
+Recorded so they are not rediscovered: splitting `controller.rs`, replacing the hand-written HTTP server or pipe protocol, a daemon-side preview timer, idle or scheduled triggers, a reserved-shortcut list, and the optional clean-ups in F-035. None has a demonstrated benefit yet.
