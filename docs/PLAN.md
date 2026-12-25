@@ -54,7 +54,7 @@ All five were decided and implemented. Each still needs its hardware row in the 
 ## 6. Documentation, hardening and CI
 
 - [ ] Test that the README's default `config.toml` block equals the generated template; document `config path|init` and `launch`; state that `always_bounce_monitors` is file-only or add a field; trim `assets/README.md` (F-030).
-- [ ] Remove the legacy `?token=` alias and the unused cookie parameter; deny new windows in the WebView; resolve `powershell.exe` from System32; tighten `style-src` after checking against real response headers (F-031).
+- [ ] Remove the legacy `?token=` alias and the unused cookie parameter; resolve `powershell.exe` from System32; tighten `style-src` after checking against real response headers (F-031).
 - [ ] Pin actions to commit SHAs and the toolchain to a release; add a cache, an advisory check and an upload of the built executables; add a non-blocking smoke step that starts the daemon and runs `status` (F-033, F-017).
 - [ ] Replace `waitForTimeout` in the browser suite with request waits; load the fixture from a file that a Rust test also deserialises (F-022).
 - [ ] `monitor-toggle uninstall` or a README section that removes the Run key, shortcuts and data folders (F-032).

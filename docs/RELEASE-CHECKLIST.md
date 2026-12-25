@@ -36,3 +36,5 @@ Automated tests cannot power-cycle monitors, lock the session or unplug a dock. 
 | 24 | Set one external to 1024x768 in Windows Display settings, then select **Refresh** on its card | The monitor returns to its previous resolution and the arrangement of the others is unchanged | | |
 | 25 | Turn two externals off from the panel, then select **Refresh** on one | That one comes on; the other stays off | | |
 | 26 | Unplug an external, select **Refresh** on its **Offline** card, plug it back in and refresh again | The first attempt says Windows does not detect it; the second brings it back at the right resolution | | |
+| 27 | Select the **ⓘ** button in the Control Panel header, then **Source code** and **Open Ko-fi** | The About page shows the version; both links open in the default browser and the Control Panel stays open | | |
+| 28 | On the About page select **Donate here**, then start a PayPal payment and cancel it | The Ko-fi form loads inside the page; PayPal opens in its own window and returns to the form | | |

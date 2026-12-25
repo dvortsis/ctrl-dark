@@ -40,6 +40,12 @@
             <path d="M16 16h5v5"></path>
           </svg>
         </button>
+        <a id="link-about" href="#about" class="btn btn-icon" aria-label="About Ctrl + Dark" title="About">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M12 11v5M12 8h.01"></path>
+          </svg>
+        </a>
       </div>
     </div>
   </header>
@@ -52,6 +58,7 @@
 
     <div id="status-toast" class="status-toast" hidden></div>
 
+    <div id="panel-view" class="view">
     <!-- Connected Displays Overview -->
     <section class="panel" aria-labelledby="displays-heading">
       <div class="section-header">
@@ -316,6 +323,69 @@
         </fieldset>
       </div>
     </section>
+    </div>
+
+    <!-- About page (#about) -->
+    <div id="about-view" class="view about-view" hidden>
+      <a href="#" class="about-back">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg>
+        Back to Control Panel
+      </a>
+
+      <section class="panel" aria-labelledby="about-heading">
+        <div class="about-hero">
+          <span class="brand-icon about-mark" aria-hidden="true">
+            <img src="/mascot.svg" alt="" width="60" height="60" decoding="async">
+          </span>
+          <div>
+            <h2 id="about-heading" class="about-title" tabindex="-1">About Ctrl + Dark</h2>
+            <p class="section-subtitle">Turn off your monitors with a hotkey and get every layout back.</p>
+            <p class="about-version tabular-nums">Version <span id="about-version">__MT_VERSION__</span></p>
+          </div>
+        </div>
+        <ul class="about-links">
+          <li>
+            <a class="about-link" href="https://github.com/dvortsis/ctrl-dark" target="_blank" rel="noopener noreferrer">
+              <span><strong>Source code</strong><span class="visually-hidden"> (opens in a new tab)</span><small>github.com/dvortsis/ctrl-dark</small></span>
+              <svg class="ext-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></svg>
+            </a>
+          </li>
+          <li>
+            <a class="about-link" href="https://github.com/dvortsis/ctrl-dark/issues" target="_blank" rel="noopener noreferrer">
+              <span><strong>Report a problem</strong><span class="visually-hidden"> (opens in a new tab)</span><small>Bugs and ideas on GitHub Issues</small></span>
+              <svg class="ext-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></svg>
+            </a>
+          </li>
+          <li>
+            <a class="about-link" href="https://github.com/dvortsis/ctrl-dark/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">
+              <span><strong>MIT License</strong><span class="visually-hidden"> (opens in a new tab)</span><small>Free and open source</small></span>
+              <svg class="ext-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></svg>
+            </a>
+          </li>
+          <li>
+            <a class="about-link" href="https://github.com/dvortsis/ctrl-dark/blob/main/THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener noreferrer">
+              <span><strong>Third-party notices</strong><span class="visually-hidden"> (opens in a new tab)</span><small>Open-source components and licences</small></span>
+              <svg class="ext-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></svg>
+            </a>
+          </li>
+        </ul>
+      </section>
+
+      <section class="panel" aria-labelledby="support-heading">
+        <div class="support-row">
+          <div>
+            <h2 id="support-heading" class="section-title">Support development</h2>
+            <p class="section-subtitle">Ctrl + Dark is free. If it helps you, a small tip is welcome.</p>
+          </div>
+          <div class="section-actions">
+            <button id="btn-toggle-donate" type="button" class="btn btn-tonal" aria-expanded="false" aria-controls="donate-widget">Donate here</button>
+            <a class="btn btn-outlined" href="https://ko-fi.com/dvortsis" target="_blank" rel="noopener noreferrer">Open Ko-fi<span class="visually-hidden"> (opens in a new tab)</span> <svg class="ext-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></svg></a>
+          </div>
+        </div>
+        <div id="donate-widget" class="donate-widget" hidden></div>
+        <p class="meta-footnote">The donation form comes from ko-fi.com and loads only when you open it.</p>
+      </section>
+    </div>
   </main>
 
   <!-- Native Modal Dialog: Add / Edit Configuration (MANDATORY: no role="dialog" or aria-modal) -->

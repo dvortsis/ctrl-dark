@@ -131,6 +131,7 @@ Left-click the tray icon, right-click the tray icon and choose **Open Control Pa
 - **Quick layout actions:** Use **Toggle Externals**, **Sleep All**, **Capture Snapshot**, **Wake All**, or **Force Recover** in the header and display toolbar.
 - **Monitor Configurations & Shortcuts:** Create unlimited profiles selecting **Include (ON)**, **Exclude (OFF)**, or **Auto** per monitor, with optional global shortcuts or blank shortcuts for tray-only toggling.
 - **Global Shortcuts, Recovery & Appearance:** Press **Record** beside any shortcut box to capture a keybind (`Esc` cancels recording), adjust recovery timeouts and independent session lock/unlock toggles, manage **Desktop & Start Menu Launcher (`CtrlDark.exe`)** shortcuts, or switch between **System**, **Light**, and **Dark** themes immediately.
+- **About:** Select the **ⓘ** button in the header for the version, source code, licence, and an optional Ko-fi donation form. Links open in your default browser.
 - **Draft safety:** Refreshing polls do not overwrite unsaved form edits. Select **Discard changes** to reload saved values, or **Save settings** to validate and apply changes.
 
 > [!NOTE]
@@ -186,7 +187,7 @@ Both toggles act independently. Enable either option alone or together from **St
 
 - **Loopback HTTP server & one-time session bootstrap:** Binds strictly to `127.0.0.1:0`, checks `Host` and `Origin` headers on every request, enforces strict Content Security Policy headers, uses a single-use `?launch=` URL credential exchange to store a per-session 256-bit random token in origin-scoped `sessionStorage` (`X-MT-Token` header for API calls; `?launch=` is stripped from the address bar via `history.replaceState`, with no host-wide cookies), and restricts native WebView navigation to the daemon's exact loopback origin.
 - **Session- & user-scoped Named Pipe IPC:** Listens on `\\.\pipe\monitor-toggle-v1-s<session>-<sid>` with an owner-only SDDL security descriptor, `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, client `SECURITY_IDENTIFICATION` flags, server SID verification, and bounded timeouts.
-- **No external telemetry or network calls:** Ctrl + Dark never connects outside `127.0.0.1`.
+- **No telemetry or background network calls:** Ctrl + Dark never connects outside `127.0.0.1` on its own. The one exception is yours to trigger: selecting **Donate here** on the **About** page loads the donation form from `ko-fi.com`. The Content Security Policy allows no other embedded site, and the form cannot read the Control Panel or its session token.
 
 > [!WARNING]
 > Never forward or proxy the local Control Panel HTTP port outside `127.0.0.1`. Anyone who reaches the authenticated session URL can turn off displays or rewrite shortcuts. Leave the daemon bound to loopback and run commands locally inside your Windows session.
