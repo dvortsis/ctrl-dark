@@ -4,6 +4,7 @@ pub mod autostart;
 pub mod config;
 pub mod controller;
 pub mod display;
+pub mod external_links;
 pub mod hotkey;
 pub mod input_guard;
 pub mod ipc;

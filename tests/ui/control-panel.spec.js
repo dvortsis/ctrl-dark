@@ -57,7 +57,7 @@ async function setup(page, options = {}) {
     }
     const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     const contentType = file.endsWith('.js') ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html';
-    const body = fs.readFileSync(path.join(__dirname, '../../src/ui', file), 'utf8').replace('__MT_SESSION_TOKEN__', 'fixture-token');
+    const body = fs.readFileSync(path.join(__dirname, '../../src/ui', file), 'utf8').replace('__MT_SESSION_TOKEN__', 'fixture-token').replace('__MT_VERSION__', '9.8.7');
     return route.fulfill({ body, contentType });
   });
   if (options.theme) await page.addInitScript((theme) => localStorage.setItem('color-scheme', theme), options.theme);
@@ -321,7 +321,7 @@ test('semantic lists, distinct record labels, and Wake All label-in-name match a
   await expect(page.getByRole('button', { name: 'Record Toggle External Monitors shortcut' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Record Force Recover Displays shortcut' })).toBeVisible();
   await expect(page.locator('.app-title')).toHaveText('Ctrl+Dark');
-  expect(await page.locator('.brand-icon img').evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+  expect(await page.locator('.app-header .brand-icon img').evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
 
   mock.state.status.state = 'locked_off';
   mock.state.monitors.forEach((m) => { m.active = false; });
@@ -663,6 +663,13 @@ for (const theme of ['light', 'dark']) {
       await page.screenshot({ path: testInfo.outputPath('builder.png') });
       const dialog = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
       expect(dialog.violations).toEqual([]);
+      await page.locator('#btn-close-config-dialog').click();
+      await page.locator('#link-about').click();
+      await expect(page.locator('#about-heading')).toBeFocused();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath('about.png'), fullPage: true });
+      const about = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+      expect(about.violations).toEqual([]);
     });
   }
 }
@@ -685,4 +692,49 @@ test('each display card refreshes only that display, including one Windows lost'
   await page.locator('#btn-refresh').click();
   await expect(page.locator('#phase-badge')).toHaveText('Sleeping');
   await expect(lost).toBeDisabled();
+});
+
+test('about page shows the version, keeps drafts, and opens every link in a new tab', async ({ page }) => {
+  await setup(page);
+  await page.locator('#hk-toggle-all').fill('Ctrl+Shift+F8');
+  await page.locator('#link-about').click();
+  await expect(page.locator('#panel-view')).toBeHidden();
+  await expect(page.locator('#about-version')).toHaveText('9.8.7');
+  const links = page.locator('#about-view a[href^="https:"]');
+  await expect(links).toHaveCount(5);
+  for (const link of await links.all()) {
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', /noopener/);
+  }
+  await page.context().route('https://ko-fi.com/**', (route) => route.fulfill({ contentType: 'text/html', body: 'Ko-fi' }));
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('link', { name: /Open Ko-fi/ }).click();
+  await expect(await popup).toHaveURL('https://ko-fi.com/dvortsis');
+  await page.locator('.about-back').click();
+  await expect(page.locator('#about-view')).toBeHidden();
+  await expect(page.locator('#hk-toggle-all')).toHaveValue('Ctrl+Shift+F8');
+  await expect(page.locator('.stage-monitor').first()).toBeVisible();
+});
+
+test('donation form contacts Ko-fi only after it is opened, even while disconnected', async ({ page }) => {
+  const mock = await setup(page);
+  const requests = [];
+  await page.route('https://ko-fi.com/**', (route) => {
+    requests.push(route.request().url());
+    return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Ko-fi</title>Donation form' });
+  });
+  await page.locator('#link-about').click();
+  mock.offline = true;
+  await page.locator('#btn-refresh').click();
+  await expect(page.locator('#phase-badge')).toHaveText('Disconnected');
+  expect(requests).toEqual([]);
+  const toggle = page.locator('#btn-toggle-donate');
+  await toggle.click();
+  await expect(page.frameLocator('#kofiframe').getByText('Donation form')).toBeVisible();
+  expect(requests).toEqual(['https://ko-fi.com/dvortsis/?hidefeed=true&widget=true&embed=true&preview=true']);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await toggle.click();
+  await expect(page.locator('#donate-widget')).toBeHidden();
+  await toggle.click();
+  expect(requests).toHaveLength(1);
 });

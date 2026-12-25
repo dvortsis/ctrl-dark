@@ -23,10 +23,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, FindWindowW, SendMessageW, SetForegroundWindow, ShowWindow, HICON, ICON_BIG,
     ICON_SMALL, SW_RESTORE, WM_SETICON,
 };
-use wry::{WebContext, WebViewBuilder};
+use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 use monitor_toggle::autostart;
 use monitor_toggle::config;
+use monitor_toggle::external_links::{self, NewWindowTarget};
 use monitor_toggle::ipc::{send_request, IpcRequest, IpcResponse};
 use monitor_toggle::launcher;
 use monitor_toggle::tray::{load_hicon_from_ico, CTRL_DARK_ICO};
@@ -38,6 +39,7 @@ const FOCUS_EVENT_NAME: &str = r"Local\MonitorToggleUiFocusEventV1";
 #[derive(Debug)]
 enum UiEvent {
     FocusAndRefresh(Option<String>),
+    OpenExternal(String),
 }
 
 fn main() {
@@ -173,10 +175,29 @@ fn run_webview_window(ui_url: &str) -> Result<(), String> {
     let allowed_origin = url_origin_prefix(ui_url)
         .ok_or_else(|| "Invalid Control Panel loopback origin".to_string())?;
     let nav_origin = allowed_origin.clone();
+    let nav_proxy = event_loop.create_proxy();
+    let link_proxy = event_loop.create_proxy();
     let webview = WebViewBuilder::new_with_web_context(&mut web_ctx)
         .with_url(ui_url)
         .with_clipboard(true)
-        .with_navigation_handler(move |uri| uri.starts_with(&nav_origin))
+        .with_navigation_handler(move |uri| {
+            if uri.starts_with(&nav_origin) {
+                return true;
+            }
+            // The donation form must not replace the Control Panel; its links open outside.
+            if external_links::is_kofi(&uri) {
+                let _ = nav_proxy.send_event(UiEvent::OpenExternal(uri));
+            }
+            false
+        })
+        .with_new_window_req_handler(move |uri, _| match external_links::classify(&uri) {
+            NewWindowTarget::Browser => {
+                let _ = link_proxy.send_event(UiEvent::OpenExternal(uri));
+                NewWindowResponse::Deny
+            }
+            NewWindowTarget::PaymentPopup => NewWindowResponse::Allow,
+            NewWindowTarget::Blocked => NewWindowResponse::Deny,
+        })
         .build(&window)
         .map_err(|e| format!("WebView2 build failed: {e}"))?;
 
@@ -222,6 +243,11 @@ fn run_webview_window(ui_url: &str) -> Result<(), String> {
                             let _ = webview.load_url(&valid_new);
                         }
                     }
+                }
+            }
+            Event::UserEvent(UiEvent::OpenExternal(url)) => {
+                if let Err(err) = external_links::open_in_browser(&url) {
+                    eprintln!("error: {err}");
                 }
             }
             Event::WindowEvent {
