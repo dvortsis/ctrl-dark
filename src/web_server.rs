@@ -373,6 +373,7 @@ fn render_index_response(
     };
     let html = INDEX_HTML
         .replace("__MT_SESSION_TOKEN__", injected_token)
+        .replace("__MT_VERSION__", env!("CARGO_PKG_VERSION"))
         .replace(
             r#"<meta name="color-scheme" content="light dark">"#,
             &format!(
@@ -1242,7 +1243,7 @@ fn write_response(
          Referrer-Policy: no-referrer\r\n\
          X-Content-Type-Options: nosniff\r\n\
          X-Frame-Options: DENY\r\n\
-         Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n\
+         Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src https://ko-fi.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n\
          Connection: close\r\n",
         body.len()
     );
@@ -1361,6 +1362,8 @@ mod tests {
         let plain = render_index_response(None, &minter, api_tok, ThemePreference::System).unwrap();
         assert!(!plain.contains(api_tok));
         assert!(plain.contains(r#"content="""#));
+        assert!(plain.contains(concat!(">", env!("CARGO_PKG_VERSION"), "</span>")));
+        assert!(!plain.contains("__MT_VERSION__"));
     }
 
     #[test]

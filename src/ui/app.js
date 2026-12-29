@@ -102,7 +102,7 @@
     const recovering = appState?.status?.state === 'recovering';
     document.querySelectorAll('button').forEach((button) => {
       if (button.id === 'btn-refresh' || button.id === 'btn-dismiss-alert' ||
-          button.closest('#delete-dialog')) return;
+          button.closest('#delete-dialog') || button.closest('#about-view')) return;
       if (button.id === 'btn-close-config-dialog' || button.id === 'btn-cancel-config') {
         button.disabled = submissionBusy;
         return;
@@ -1826,6 +1826,39 @@
     renderTopAlert();
   });
 
+  // About page: a hash route, so unsaved Control Panel edits stay in place behind it.
+  function syncView(moveFocus) {
+    const about = window.location.hash === '#about';
+    const link = document.getElementById('link-about');
+    document.getElementById('panel-view').hidden = about;
+    document.getElementById('about-view').hidden = !about;
+    if (about) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+    if (moveFocus) {
+      window.scrollTo(0, 0);
+      (about ? document.getElementById('about-heading') : link).focus({ preventScroll: true });
+    }
+    // The layout map cannot measure itself while hidden.
+    if (!about && appState) { renderTopologyStage(); syncControls(); }
+  }
+  window.addEventListener('hashchange', () => syncView(true));
+
+  // Ko-fi is contacted only after the form is opened here.
+  document.getElementById('btn-toggle-donate').addEventListener('click', (e) => {
+    const holder = document.getElementById('donate-widget');
+    if (!holder.firstChild) {
+      const frame = document.createElement('iframe');
+      frame.id = 'kofiframe';
+      frame.src = 'https://ko-fi.com/dvortsis/?hidefeed=true&widget=true&embed=true&preview=true';
+      frame.title = 'Donate to dvortsis on Ko-fi';
+      frame.height = '712';
+      holder.append(frame);
+    }
+    holder.hidden = !holder.hidden;
+    e.currentTarget.setAttribute('aria-expanded', String(!holder.hidden));
+    e.currentTarget.textContent = holder.hidden ? 'Donate here' : 'Hide form';
+  });
+
   window.addEventListener('resize', () => {
     if (appState) { renderTopologyStage(); syncControls(); }
   });
@@ -1835,6 +1868,7 @@
   UserInvalidTracker.bindForm(settingsForm);
   syncThemeUI();
   syncControls();
+  syncView(false);
   refreshState();
   setInterval(() => { if (!document.hidden) refreshState(); }, 1500);
   window.addEventListener('beforeunload', (e) => {
